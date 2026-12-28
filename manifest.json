@@ -1,0 +1,10 @@
+{
+  "name": "D&D 5e (2024) Charakterbogen",
+  "short_name": "D&D Bogen",
+  "description": "Vollständiger deutschsprachiger D&D 5e (2024) Charakterbogen mit Multi-Charakter-Verwaltung, Zauberauswahl direkt auf dem Bogen, Fähigkeits-Kurzübersicht, Fixit-Werkzeugen & Sync.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#12141a",
+  "theme_color": "#e0a458",
+  "lang": "de"
+}

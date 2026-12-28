@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>D&amp;D 5e (2024) Charakterbogen – Deutsch</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#e0a458" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div>
+        <h1>🎲 D&amp;D 5e Charakterbogen <span class="ver-tag">2024</span></h1>
+        <p class="subtitle">Multi-Charakter • Zauber direkt auf dem Bogen • Fähigkeits-Kurzübersicht • Fixit</p>
+      </div>
+      <div class="badge-real-dice" id="headerCharBadge">Stufe 3 • ÜB +2</div>
+    </div>
+
+    <!-- Multi-Charakter-Leiste -->
+    <div class="container char-switcher-bar">
+      <div class="char-tabs" id="charTabs"></div>
+      <div class="char-switcher-actions">
+        <button type="button" class="btn-secondary" id="editCharBtn">✏️ Bearbeiten</button>
+        <button type="button" class="btn-secondary" id="addCharBtn">+ Neuer Charakter</button>
+        <button type="button" class="btn-secondary" id="dupCharBtn">📑 Duplizieren</button>
+        <button type="button" class="btn-danger" id="delCharBtn" title="Aktuellen Charakter löschen">🗑️ Löschen</button>
+      </div>
+    </div>
+
+    <nav class="container tabs" aria-label="Bereiche">
+      <button class="tab-btn active" data-tab="sheet">🛡️ Charakterbogen</button>
+      <button class="tab-btn" data-tab="sessions">📓 Logbuch</button>
+      <button class="tab-btn" data-tab="spells">✨ Zauber</button>
+      <button class="tab-btn" data-tab="weapons">⚔️ Waffen (38)</button>
+      <button class="tab-btn" data-tab="rules">📖 Regeln</button>
+      <button class="tab-btn" data-tab="sync">🔄 Sync</button>
+    </nav>
+  </header>
+
+  <main class="container main-content">
+    <!-- TAB 1: VOLLSTÄNDIGER CHARAKTERBOGEN -->
+    <section id="tab-sheet" class="tab-panel active">
+      <!-- Kopfbereich (feste Stammdaten-Felder, über Bearbeiten-Button oder direkt bearbeitbar) -->
+      <div class="card">
+        <div class="card-head-row" style="margin-bottom:0.5rem;">
+          <h2>🪪 Stammdaten</h2>
+          <button type="button" class="btn-secondary" id="editCharBtnSheet">✏️ Stammdaten bearbeiten</button>
+        </div>
+        <div class="header-grid">
+          <label class="span-2">Charaktername
+            <input type="text" id="charName" readonly placeholder="z. B. Fixit „Flick“ Glitchnibbler" />
+          </label>
+          <label>Klasse &amp; Unterklasse
+            <input type="text" id="charClassName" readonly placeholder="z. B. Magier" />
+          </label>
+          <label>Stufe (1–20)
+            <input type="number" id="charLevel" min="1" max="20" value="3" readonly />
+          </label>
+          <label>Spezies / Volk
+            <input type="text" id="charSpecies" readonly placeholder="z. B. Felsengnom" />
+          </label>
+          <label>Hintergrund
+            <input type="text" id="charBackground" readonly placeholder="z. B. Akoluth" />
+          </label>
+          <label>Zauberklasse (für Zauberplätze)
+            <select id="casterType" disabled>
+              <option value="full">Vollzauberwirker (Magier, Kleriker, Druide, Barde, Zauberer)</option>
+              <option value="half">Halbzauberwirker (Paladin, Waldläufer)</option>
+              <option value="warlock">Hexenmeister (Paktmagie)</option>
+              <option value="none">Kein Zauberwirker (Kämpfer, Barbar, Schurke, Mönch)</option>
+            </select>
+          </label>
+          <label>EP / Gesinnung
+            <input type="text" id="charXP" readonly placeholder="z. B. Chaotisch Gut" />
+          </label>
+        </div>
+      </div>
+
+      <!-- Kampfwerte-Leiste -->
+      <div class="combat-strip mt-1">
+        <div class="stat-box">
+          <span>Rüstungsklasse</span>
+          <input type="number" id="charAC" value="12" />
+        </div>
+        <div class="stat-box">
+          <span>Initiative</span>
+          <div class="computed-val" id="computedInit">+2</div>
+        </div>
+        <div class="stat-box">
+          <span>Bewegungsrate</span>
+          <input type="text" id="charSpeed" value="7,5 m" />
+        </div>
+        <div class="stat-box">
+          <span>Übungsbonus</span>
+          <div class="computed-val" id="computedProf">+2</div>
+        </div>
+        <div class="stat-box hp-box">
+          <span>Trefferpunkte (Akt. / Max / Temp)</span>
+          <div class="hp-row">
+            <input type="number" id="charHP" placeholder="Akt." />
+            <span class="hp-sep">/</span>
+            <input type="number" id="charHPMax" placeholder="Max" />
+            <span class="hp-sep">+</span>
+            <input type="number" id="charHPTemp" placeholder="Temp" />
+          </div>
+        </div>
+        <div class="stat-box">
+          <span>Inspiration</span>
+          <label class="insp-toggle">
+            <input type="checkbox" id="charInspiration" />
+            <span>Aktiv</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 6 Attribute -->
+      <div class="ability-grid mt-1" id="abilityCards"></div>
+
+      <!-- Rettungswürfe & Fertigkeiten zusammengefasst -->
+      <div class="card mt-1">
+        <h2>🛡️ Rettungswürfe</h2>
+        <p class="hint">Hake deine geübten Rettungswürfe ab – der Bonus für deinen W20 wird automatisch berechnet. Mit <strong>Manuell</strong> kannst du den Bonus bei Bedarf überschreiben.</p>
+        <div id="savingThrowsList" class="check-list compact-grid"></div>
+
+        <div class="sub-strip mt-1">
+          <div>
+            <h2>🎯 Todesrettungswürfe</h2>
+            <div class="death-saves">
+              <div>
+                <span class="ds-label good">Erfolge</span>
+                <div class="ds-checks">
+                  <input type="checkbox" id="dsS1" /><input type="checkbox" id="dsS2" /><input type="checkbox" id="dsS3" />
+                </div>
+              </div>
+              <div>
+                <span class="ds-label danger">Fehlschläge</span>
+                <div class="ds-checks">
+                  <input type="checkbox" id="dsF1" /><input type="checkbox" id="dsF2" /><input type="checkbox" id="dsF3" />
+                </div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <h2>✨ Zauberplätze (Kurzübersicht)</h2>
+            <div id="sheetSlotsPreview" class="mini-slots"></div>
+          </div>
+        </div>
+
+        <hr class="section-divider" />
+
+        <div class="card-head-row">
+          <div>
+            <h2>🎲 Fertigkeiten (W20 + Bonus)</h2>
+            <p class="hint">1× Klick = Geübt (●) • 2× Klick = Expertise (◆) • Über <strong>✎</strong> manuell anpassbar.</p>
+          </div>
+          <div class="inline-picker">
+            <input type="search" id="skillSearch" placeholder="Suche z. B. Wahrnehmung..." aria-label="Fertigkeiten suchen" />
+          </div>
+        </div>
+        <div id="skillLookupBanner" class="lookup-banner" aria-live="polite"></div>
+        <div id="skillsList" class="check-list compact-grid mt-05"></div>
+      </div>
+
+      <!-- Ausgewählte Zauber direkt auf dem Charakterbogen -->
+      <div class="card mt-1">
+        <div class="card-head-row">
+          <div>
+            <h2>✨ Ausgewählte Zauber (direkt am Tisch)</h2>
+            <p class="hint">Wähle deine Zauber direkt hier aus – mit Kurzübersicht, 1-Klick-Wirken und Link zum kompletten Zauber.</p>
+          </div>
+          <div class="inline-picker">
+            <select id="sheetSpellPicker"></select>
+            <button type="button" class="btn-primary" id="sheetAddSpellBtn">+ Zauber hinzufügen</button>
+          </div>
+        </div>
+        <div id="sheetSpellsList" class="sheet-spells-grid"></div>
+      </div>
+
+      <!-- Fähigkeiten-Kurzübersicht (strukturierte Einträge + Notizen) -->
+      <div class="card mt-1">
+        <div class="card-head-row">
+          <div>
+            <h2>🌟 Fähigkeiten-Kurzübersicht</h2>
+            <p class="hint">Klassen-, Spezies- &amp; Talent-Merkmale auf einen Blick (z. B. Dunkelsicht, Gnomenschläue, Tüftler).</p>
+          </div>
+          <div class="inline-picker">
+            <input type="text" id="featNameInput" placeholder="Fähigkeit (z. B. Dunkelsicht)" />
+            <input type="text" id="featSummaryInput" placeholder="Kurzinfo (z. B. 18 m Graustufen)" />
+            <button type="button" class="btn-secondary" id="addFeatBtn">+ Merkmal</button>
+          </div>
+        </div>
+        <div id="featsList" class="feats-list"></div>
+      </div>
+
+      <!-- Waffen & Inventar -->
+      <div class="sheet-columns-2 mt-1">
+        <div class="card">
+          <div class="card-head-row">
+            <h2>⚔️ Meine Waffen &amp; Angriffe</h2>
+            <button type="button" class="btn-secondary" id="gotoWeaponsBtn">+ Aus Liste wählen</button>
+          </div>
+          <p class="hint">Wähle Waffen im Tab „Waffen (38)“ aus – sie erscheinen hier inklusive Schaden &amp; 2024er-Waffenmeisterschaft.</p>
+          <div id="myWeaponsList" class="my-weapons"></div>
+        </div>
+
+        <div class="card">
+          <h2>🎒 Ausrüstung, Gold &amp; Notizen</h2>
+          <div class="coins-row">
+            <label>GM (Gold)<input type="number" id="coinGP" value="20" /></label>
+            <label>SM (Silber)<input type="number" id="coinSP" value="0" /></label>
+            <label>KM (Kupfer)<input type="number" id="coinCP" value="0" /></label>
+          </div>
+          <label class="mt-05">Inventar &amp; Spielabend-Notizen
+            <textarea id="sessionNotes" rows="6" placeholder="Rüstung, Tränke, Quest-Hinweise, Notizen..."></textarea>
+          </label>
+          <div class="actions">
+            <span class="save-status" id="saveStatus">Automatisch gespeichert</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: ZAUBER-DATENBANK -->
+    <section id="tab-spells" class="tab-panel">
+      <div class="card">
+        <div class="card-head-row">
+          <div>
+            <h2>✨ Zauber-Datenbank</h2>
+            <p class="hint">Suche einen Zauber aus und klicke auf <strong>„+ Auf Charakterbogen“</strong>. Gewirkt wird direkt auf dem Charakterbogen (inkl. Zauberplätzen).</p>
+          </div>
+          <div class="rest-buttons">
+            <button type="button" class="btn-secondary" id="shortRestBtn">☕ Kurze Rast</button>
+            <button type="button" class="btn-primary" id="longRestBtn">🌙 Lange Rast</button>
+          </div>
+        </div>
+        <div class="slots-grid" id="slotsContainer"></div>
+      </div>
+
+      <div class="card mt-1">
+        <div class="card-head-row" style="margin-bottom:0.5rem;">
+          <h2>➕ Eigenen Zauber hinzufügen</h2>
+        </div>
+        <p class="hint">Fehlt ein Zauber in der Datenbank? Füge ihn hier hinzu – er steht dann sofort in der Suche &amp; für den Charakterbogen bereit.</p>
+        <form id="customSpellForm" class="header-grid">
+          <label class="span-2">Name
+            <input type="text" id="csName" placeholder="z. B. Arkane Linse" required />
+          </label>
+          <label>Grad (0–9)
+            <input type="number" id="csLevel" min="0" max="9" value="1" required />
+          </label>
+          <label>Schule
+            <input type="text" id="csSchool" placeholder="z. B. Erkenntnis" value="Hervorrufung" />
+          </label>
+          <label>Würfel / Effekt
+            <input type="text" id="csDice" placeholder="z. B. 2W6 Kraft" />
+          </label>
+          <label>Zauberzeit
+            <input type="text" id="csCast" placeholder="z. B. 1 Aktion" value="1 Aktion" />
+          </label>
+          <label>Reichweite
+            <input type="text" id="csRange" placeholder="z. B. 18 m" value="18 m" />
+          </label>
+          <label class="span-2">Kurzinfo
+            <input type="text" id="csShort" placeholder="Kurze Zusammenfassung für die Karte..." required />
+          </label>
+          <label class="span-2">Beschreibung
+            <input type="text" id="csDesc" placeholder="Vollständiger Regeltext (optional)" />
+          </label>
+          <div style="display:flex;align-items:flex-end;">
+            <button type="submit" class="btn-primary" style="width:100%;">+ Speichern</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card mt-1">
+        <div class="filter-row">
+          <input type="search" id="spellSearch" class="search-input" placeholder="Zauber-Datenbank durchsuchen (Name, Schule, Effekt)..." />
+          <label class="toggle-label">
+            <input type="checkbox" id="onlyCastableToggle" />
+            Nur für meine Stufe erlaubte Zauber
+          </label>
+        </div>
+        <p class="hint" id="spellCountHint" style="margin-top:0.5rem;"></p>
+        <div class="item-grid" id="spellList"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: ALLE 38 WAFFEN -->
+    <section id="tab-weapons" class="tab-panel">
+      <div class="card">
+        <h2>⚔️ Alle 38 Standardwaffen (Regeln 2024)</h2>
+        <p class="hint">Klicke auf <strong>„+ Auf Charakterbogen“</strong>, um eine Waffe direkt in deinen Bogen zu übernehmen.</p>
+        <input type="search" id="weaponSearch" class="search-input" placeholder="z. B. Langschwert, Muskete, Umwerfen, Finesse, Leicht..." />
+        <div class="item-grid" id="weaponList"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: SITZUNGS-LOGBUCH -->
+    <section id="tab-sessions" class="tab-panel">
+      <div class="card">
+        <div class="card-head-row" style="margin-bottom:0.75rem;">
+          <div>
+            <h2>📓 Sitzungs-Logbuch</h2>
+            <p class="hint">Notizen zu den einzelnen Sessions, Orten, NPCs und offenen Quests (pro Charakter gespeichert).</p>
+          </div>
+          <button type="button" class="btn-primary" id="addSessionBtn">+ Neue Sitzung</button>
+        </div>
+        <div class="session-layout">
+          <div class="session-sidebar">
+            <input type="search" id="sessionSearch" placeholder="Sitzungen, Orte oder NPCs suchen..." />
+            <div id="sessionList" class="session-list"></div>
+          </div>
+          <div id="sessionEditor" class="session-editor"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: REGELN -->
+    <section id="tab-rules" class="tab-panel">
+      <div class="card">
+        <h2>📖 Klickbare Regel- &amp; Begriffsübersicht</h2>
+        <p class="hint">Klicke auf einen Begriff, um sofort zu sehen, wie du deine echten Würfel am Tisch nutzt.</p>
+        <div class="term-grid" id="termButtons"></div>
+        <article class="detail-box" aria-live="polite">
+          <div class="detail-top">
+            <span class="dice-tag" id="detailDice">W20</span>
+            <h3 id="detailTitle">Begriff auswählen</h3>
+          </div>
+          <p class="detail-summary" id="detailSummary"></p>
+          <div class="detail-block">
+            <h4>🎲 Ablauf mit echten Würfeln</h4>
+            <p id="detailStep"></p>
+          </div>
+          <div class="detail-block example-block">
+            <h4>💡 Beispiel am Spieltisch</h4>
+            <p id="detailExample"></p>
+          </div>
+          <details class="tip-details">
+            <summary>Zusatz-Tipp für Einsteiger &amp; Spielleiter</summary>
+            <p id="detailTip"></p>
+          </details>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 6: SYNC & FIXIT -->
+    <section id="tab-sync" class="tab-panel">
+      <div class="grid-two">
+        <div class="card">
+          <h2>🔗 1. PC ↔ Handy per Teilen-Link</h2>
+          <p class="hint">Überträgt den aktiven Charakter (inkl. Zauberauswahl, Merkmalen, Waffen, Plätzen &amp; Logbuch) per Link.</p>
+          <button type="button" class="btn-primary" id="copyLinkBtn">🔗 Teilen-Link kopieren</button>
+          <p class="feedback" id="linkFeedback"></p>
+        </div>
+        <div class="card">
+          <h2>💾 2. Backup-Datei (.json) – Alle Charaktere</h2>
+          <p class="hint">Sichert oder lädt alle deine Charaktere auf einmal.</p>
+          <div class="btn-row">
+            <button type="button" class="btn-secondary" id="exportBtn">⬇️ Alle exportieren</button>
+            <label class="btn-secondary file-label">
+              ⬆️ Importieren
+              <input type="file" id="importInput" accept="application/json" hidden />
+            </label>
+          </div>
+          <p class="feedback" id="fileFeedback"></p>
+        </div>
+      </div>
+
+      <!-- Fixit-Werkzeuge -->
+      <div class="card mt-1">
+        <h2>🛠️ Fixit – Selbsthilfe &amp; Reparatur</h2>
+        <p class="hint">Falls nach einem Update oder Import etwas klemmt, repariert Fixit Datenstrukturen, Cache und defekte Zauberplätze.</p>
+        <div class="btn-row">
+          <button type="button" class="btn-secondary" id="fixitRepairBtn">🔧 Daten &amp; Zauberplätze reparieren</button>
+          <button type="button" class="btn-secondary" id="fixitCacheBtn">🧹 Offline-Cache leeren &amp; neu laden</button>
+          <button type="button" class="btn-danger" id="fixitResetAllBtn">⚠️ Alle Charaktere zurücksetzen</button>
+        </div>
+        <pre class="fixit-log" id="fixitLog">Fixit bereit.</pre>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal: Kompletter Zauber -->
+  <div class="modal-backdrop" id="spellModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalSpellTitle">
+      <div class="modal-head">
+        <h3 id="modalSpellTitle">Zauber</h3>
+        <button type="button" class="btn-secondary" id="closeSpellModalBtn">✕ Schließen</button>
+      </div>
+      <div class="item-meta" id="modalSpellMeta"></div>
+      <span class="item-pill" id="modalSpellDice"></span>
+      <p id="modalSpellTiming"></p>
+      <p class="mt-05" id="modalSpellDesc"></p>
+    </div>
+  </div>
+
+  <!-- Modal: Charakter-Stammdaten bearbeiten -->
+  <div class="modal-backdrop" id="editCharModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="editCharModalTitle">
+      <div class="modal-head">
+        <h3 id="editCharModalTitle">Charakter bearbeiten</h3>
+        <button type="button" class="btn-secondary" id="closeEditCharModalBtn">✕ Schließen</button>
+      </div>
+      <form id="editCharForm" class="header-grid" style="margin-top:0.5rem;">
+        <label class="span-2">Charaktername
+          <input type="text" id="modalCharName" required />
+        </label>
+        <label>Klasse &amp; Unterklasse
+          <input type="text" id="modalCharClassName" />
+        </label>
+        <label>Stufe (1–20)
+          <input type="number" id="modalCharLevel" min="1" max="20" />
+        </label>
+        <label>Spezies / Volk
+          <input type="text" id="modalCharSpecies" />
+        </label>
+        <label>Hintergrund
+          <input type="text" id="modalCharBackground" />
+        </label>
+        <label>Zauberklasse
+          <select id="modalCasterType">
+            <option value="full">Vollzauberwirker</option>
+            <option value="half">Halbzauberwirker</option>
+            <option value="warlock">Hexenmeister</option>
+            <option value="none">Kein Zauberwirker</option>
+          </select>
+        </label>
+        <label>EP / Gesinnung
+          <input type="text" id="modalCharXP" />
+        </label>
+        <div class="span-2 btn-row" style="justify-content:flex-end; margin-top:0.4rem;">
+          <button type="button" class="btn-secondary" id="cancelEditCharBtn">Abbrechen</button>
+          <button type="submit" class="btn-primary">Speichern</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <footer class="container footer">
+    <p>D&amp;D 5e (2024) Charakterbogen v4 • Multi-Charakter • Fixit integriert • GitHub Pages bereit</p>
+  </footer>
+
+  <script src="data-de.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
