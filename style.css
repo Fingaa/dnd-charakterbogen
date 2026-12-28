@@ -319,3 +319,6 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
   .inline-picker select, .inline-picker input, .inline-picker button { flex: 1 1 auto; min-width: 0; }
   .session-list { max-height: 220px; }
 }
+#updateBanner {
+  display: none !important;
+}
