@@ -842,6 +842,40 @@ function bindInputs() {
     initAll();
   });
 
+  document.getElementById("customSpellForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const name = document.getElementById("csName")?.value.trim();
+    const shortDesc = document.getElementById("csShort")?.value.trim();
+    if (!name || !shortDesc) return;
+
+    const level = Math.max(0, Math.min(9, parseInt(document.getElementById("csLevel")?.value, 10) || 0));
+    const school = document.getElementById("csSchool")?.value.trim() || "Hervorrufung";
+    const dice = document.getElementById("csDice")?.value.trim() || "Effekt";
+    const cast = document.getElementById("csCast")?.value.trim() || "1 Aktion";
+    const range = document.getElementById("csRange")?.value.trim() || "18 m";
+    const desc = document.getElementById("csDesc")?.value.trim() || shortDesc;
+
+    if (!Array.isArray(store.customSpells)) store.customSpells = [];
+    const existingIdx = store.customSpells.findIndex((s) => s.name.toLowerCase() === name.toLowerCase());
+    const spellObj = { name, level, school, dice, cast, range, short: shortDesc, desc, custom: true };
+
+    if (existingIdx >= 0) {
+      store.customSpells[existingIdx] = spellObj;
+    } else {
+      store.customSpells.push(spellObj);
+    }
+
+    saveState(true);
+    e.target.reset();
+    document.getElementById("csLevel").value = "1";
+    document.getElementById("csSchool").value = "Hervorrufung";
+    document.getElementById("csCast").value = "1 Aktion";
+    document.getElementById("csRange").value = "18 m";
+    renderSheetSpells();
+    renderSpells();
+    showToast(`Zauber „${name}“ gespeichert`);
+  });
+
   document.getElementById("addCharBtn").addEventListener("click", () => {
     const newC = makeDefaultCharacter("Held " + (store.characters.length + 1), "", "full");
     store.characters.push(newC); store.activeId = newC.id; saveState(true); initAll();
@@ -936,16 +970,11 @@ function bindInputs() {
   });
 
   let reloadingForUpdate = false;
+  let controllerReloaded = false;
 
-  async function clearCachesAndReload() {
+  async function finalizeCacheClearAndReload() {
     if (reloadingForUpdate) return;
     reloadingForUpdate = true;
-
-    const worker = swRegistration?.waiting || pendingWorker;
-    if (worker) {
-      worker.postMessage({ type: "SKIP_WAITING" });
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
 
     if ("caches" in window) {
       const keys = await caches.keys().catch(() => []);
@@ -957,9 +986,38 @@ function bindInputs() {
     location.replace(url.toString());
   }
 
+  async function clearCachesAndReload() {
+    if (reloadingForUpdate) return;
+
+    const worker = swRegistration?.waiting || pendingWorker;
+    if (worker) {
+      reloadingForUpdate = true;
+      let fallbackTimer = null;
+      const onControllerChange = () => {
+        if (controllerReloaded) return;
+        controllerReloaded = true;
+        clearTimeout(fallbackTimer);
+        reloadingForUpdate = false;
+        finalizeCacheClearAndReload();
+      };
+      navigator.serviceWorker?.addEventListener("controllerchange", onControllerChange, { once: true });
+      worker.postMessage({ type: "SKIP_WAITING" });
+      fallbackTimer = setTimeout(() => {
+        navigator.serviceWorker?.removeEventListener("controllerchange", onControllerChange);
+        reloadingForUpdate = false;
+        finalizeCacheClearAndReload();
+      }, 600);
+      return;
+    }
+
+    await finalizeCacheClearAndReload();
+  }
+
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-      clearCachesAndReload();
+      if (controllerReloaded || reloadingForUpdate) return;
+      controllerReloaded = true;
+      finalizeCacheClearAndReload();
     });
   }
 
