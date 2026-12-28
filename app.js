@@ -942,9 +942,25 @@ function bindInputs() {
     }
   });
 
+ let reloadingForUpdate = false;
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (reloadingForUpdate) return;
+      reloadingForUpdate = true;
+      location.reload();
+    });
+  }
+
   document.getElementById("applyUpdateBtn").addEventListener("click", () => {
-    if (pendingWorker) pendingWorker.postMessage({ type: "SKIP_WAITING" });
-    location.reload();
+    const banner = document.getElementById("updateBanner");
+    if (banner) banner.hidden = true;
+    if (pendingWorker) {
+      reloadingForUpdate = true;
+      pendingWorker.postMessage({ type: "SKIP_WAITING" });
+      setTimeout(() => location.reload(), 600);
+    } else {
+      location.reload();
+    }
   });
 
   document.getElementById("fixitRepairBtn").addEventListener("click", () => {
