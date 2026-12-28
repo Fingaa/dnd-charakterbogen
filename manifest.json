@@ -6,5 +6,13 @@
   "display": "standalone",
   "background_color": "#12141a",
   "theme_color": "#e0a458",
-  "lang": "de"
+  "lang": "de",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }
