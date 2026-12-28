@@ -1,4 +1,4 @@
-const APP_VERSION = "v4.1";
+const APP_VERSION = "v4.1.1";
 const CACHE_NAME = "dnd5e-2024-bogen-" + APP_VERSION;
 const ASSETS = [
   "./",
@@ -6,7 +6,8 @@ const ASSETS = [
   "./style.css",
   "./app.js",
   "./data-de.js",
-  "./manifest.json"
+  "./manifest.json",
+  "./icon.svg"
 ];
 
 self.addEventListener("install", (event) => {
