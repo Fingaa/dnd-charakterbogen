@@ -127,7 +127,8 @@ function esc(s) {
   return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 function initials(name) {
-  const parts = String(name || "DN").trim().split(/\s+/);
+  const clean = String(name || "DN").replace(/[^A-Za-zÄÖÜäöüß0-9\s]/g, " ").trim();
+  const parts = clean.split(/\s+/).filter(Boolean);
   return ((parts[0]?.[0] || "") + (parts[1]?.[0] || parts[0]?.[1] || "")).toUpperCase() || "DN";
 }
 
