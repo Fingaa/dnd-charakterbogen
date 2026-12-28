@@ -1,4 +1,4 @@
-const APP_VERSION = "v4.1.1";
+const APP_VERSION = "v4.1.2";
 const STORAGE_KEY = "dnd5e_2024_multi_v4";
 const LAST_BACKUP_KEY = "dnd5e_2024_last_backup";
 
@@ -142,6 +142,9 @@ function repairStoreData() {
   store.characters = store.characters.map((c, idx) => {
     const base = makeDefaultCharacter("Held " + (idx + 1), "", "full");
     const merged = { ...base, ...c };
+    merged.charHPMax = Math.max(1, parseInt(merged.charHPMax, 10) || base.charHPMax);
+    merged.charHP = Math.max(0, Math.min(merged.charHPMax, parseInt(merged.charHP, 10) || 0));
+    merged.charSpeed = String(merged.charSpeed ?? base.charSpeed).trim() || base.charSpeed;
     merged.abilities = { ...base.abilities, ...(c.abilities || {}) };
     merged.savingThrows = { ...base.savingThrows, ...(c.savingThrows || {}) };
     merged.skills = { ...(c.skills || {}) };
@@ -694,6 +697,8 @@ function openEditCharModal() {
   document.getElementById("modalCharLevel").value = c.charLevel || 1;
   document.getElementById("modalCharSpecies").value = c.charSpecies || "";
   document.getElementById("modalCharBackground").value = c.charBackground || "";
+  document.getElementById("modalCharHPMax").value = c.charHPMax ?? 18;
+  document.getElementById("modalCharSpeed").value = c.charSpeed || "9 m";
   document.getElementById("modalCharAC").value = c.charAC ?? 12;
   document.getElementById("modalCasterType").value = c.casterType || "full";
   document.getElementById("modalCharXP").value = c.charXP || "";
@@ -781,8 +786,18 @@ function bindInputs() {
       const max = Math.max(1, parseInt(c.charHPMax, 10) || 1);
       c.charHP = Math.max(0, Math.min(max, (parseInt(c.charHP, 10) || 0) + delta));
       saveState(); renderHeaderAndStats();
-      document.getElementById("charHP").value = c.charHP;
     });
+  });
+
+  document.getElementById("heroHpDisplay")?.addEventListener("click", () => {
+    const c = getChar();
+    const max = Math.max(1, parseInt(c.charHPMax, 10) || 1);
+    const input = prompt(`Aktuelle Trefferpunkte (0–${max}):`, String(c.charHP ?? max));
+    if (input === null) return;
+    const parsed = parseInt(input, 10);
+    if (Number.isNaN(parsed)) return;
+    c.charHP = Math.max(0, Math.min(max, parsed));
+    saveState(true); renderHeaderAndStats();
   });
 
   document.getElementById("heroShortRestBtn").addEventListener("click", performShortRest);
@@ -834,6 +849,9 @@ function bindInputs() {
     c.charLevel = Math.max(1, Math.min(20, parseInt(document.getElementById("modalCharLevel").value, 10) || 1));
     c.charSpecies = document.getElementById("modalCharSpecies").value.trim();
     c.charBackground = document.getElementById("modalCharBackground").value.trim();
+    c.charHPMax = Math.max(1, Math.min(999, parseInt(document.getElementById("modalCharHPMax").value, 10) || 1));
+    c.charHP = Math.max(0, Math.min(c.charHPMax, parseInt(c.charHP, 10) || 0));
+    c.charSpeed = document.getElementById("modalCharSpeed").value.trim() || "9 m";
     c.charAC = Math.max(1, Math.min(35, parseInt(document.getElementById("modalCharAC").value, 10) || 12));
     c.casterType = document.getElementById("modalCasterType").value;
     c.charXP = document.getElementById("modalCharXP").value.trim();
@@ -1071,7 +1089,7 @@ function bindInputs() {
 
 function initAll() {
   const c = getChar();
-  ["charSpeed","charHPTemp","charHP","charHPMax","coinGP","coinSP","coinCP","sessionNotes"].forEach((id) => {
+  ["charSpeed","charHPTemp","coinGP","coinSP","coinCP","sessionNotes"].forEach((id) => {
     const el = document.getElementById(id); if (el) el.value = c[id] ?? "";
   });
   document.getElementById("charInspiration").checked = !!c.charInspiration;
@@ -1085,3 +1103,4 @@ initServiceWorker();
 loadState();
 initAll();
 bindInputs();
+```[cite: 22, 23]
