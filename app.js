@@ -1,4 +1,4 @@
-const APP_VERSION = "v4.1";
+const APP_VERSION = "v4.1.1";
 const STORAGE_KEY = "dnd5e_2024_multi_v4";
 const LAST_BACKUP_KEY = "dnd5e_2024_last_backup";
 
@@ -733,6 +733,15 @@ function performLongRest() {
   showToast("Lange Rast: TP & Zauberplätze voll");
 }
 
+function showSyncUpdateBox(msg = "Neue App-Version bereit.") {
+  const banner = document.getElementById("updateBanner");
+  if (banner) banner.hidden = true;
+  const text = document.getElementById("syncUpdateText");
+  if (text) text.textContent = msg;
+  const box = document.getElementById("syncUpdateBox");
+  if (box) box.hidden = false;
+}
+
 function initServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   window.addEventListener("load", async () => {
@@ -740,7 +749,7 @@ function initServiceWorker() {
       swRegistration = await navigator.serviceWorker.register("./sw.js");
       if (swRegistration.waiting) {
         pendingWorker = swRegistration.waiting;
-        document.getElementById("updateBanner").hidden = false;
+        showSyncUpdateBox("Neue App-Version bereit.");
       }
       swRegistration.addEventListener("updatefound", () => {
         const nw = swRegistration.installing;
@@ -748,8 +757,7 @@ function initServiceWorker() {
         nw.addEventListener("statechange", () => {
           if (nw.state === "installed" && navigator.serviceWorker.controller) {
             pendingWorker = nw;
-            document.getElementById("updateBanner").hidden = false;
-            document.getElementById("updateStatusText").textContent = "Neue Version gefunden – bitte neu laden.";
+            showSyncUpdateBox("Neue App-Version bereit.");
           }
         });
       });
@@ -927,49 +935,64 @@ function bindInputs() {
     reader.readAsText(file);
   });
 
-  document.getElementById("checkUpdateBtn").addEventListener("click", async () => {
-    const status = document.getElementById("updateStatusText");
-    if (!swRegistration) { status.textContent = "Kein Service Worker aktiv – Seite wird neu geprüft."; location.reload(); return; }
-    status.textContent = "Suche nach Updates…";
+  let reloadingForUpdate = false;
+
+  async function clearCachesAndReload() {
+    if (reloadingForUpdate) return;
+    reloadingForUpdate = true;
+
+    const worker = swRegistration?.waiting || pendingWorker;
+    if (worker) {
+      worker.postMessage({ type: "SKIP_WAITING" });
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+
+    if ("caches" in window) {
+      const keys = await caches.keys().catch(() => []);
+      await Promise.all(keys.map((k) => caches.delete(k))).catch(() => {});
+    }
+
+    const url = new URL(location.href);
+    url.searchParams.set("v", Date.now().toString());
+    location.replace(url.toString());
+  }
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      clearCachesAndReload();
+    });
+  }
+
+  document.getElementById("checkUpdateBtn")?.addEventListener("click", async () => {
+    const status = document.getElementById("syncUpdateText") || document.getElementById("updateStatusText");
+    const banner = document.getElementById("updateBanner");
+    if (banner) banner.hidden = true;
+
+    if (!swRegistration) {
+      if (status) status.textContent = "Kein Service Worker aktiv – Cache wird neu geprüft.";
+      await clearCachesAndReload();
+      return;
+    }
+
+    if (status) status.textContent = "Suche nach Updates…";
     await swRegistration.update().catch(() => {});
+
     if (swRegistration.waiting) {
       pendingWorker = swRegistration.waiting;
-      document.getElementById("updateBanner").hidden = false;
-      status.textContent = "Update gefunden! Klicke oben auf „Jetzt neu laden“.";
+      showSyncUpdateBox("Update gefunden! Klicke auf „Neue Version laden“.");
     } else {
-      status.textContent = `Du nutzt bereits den aktuellen Stand (${APP_VERSION}).`;
+      if (status) status.textContent = `Du nutzt bereits den aktuellen Stand (${APP_VERSION}).`;
       showToast("Bereits aktuell");
     }
   });
 
- let reloadingForUpdate = false;
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (reloadingForUpdate) return;
-      reloadingForUpdate = true;
-      location.reload();
-    });
-  }
-
-  document.getElementById("applyUpdateBtn").addEventListener("click", () => {
-    const banner = document.getElementById("updateBanner");
-    if (banner) banner.hidden = true;
-    if (pendingWorker) {
-      reloadingForUpdate = true;
-      pendingWorker.postMessage({ type: "SKIP_WAITING" });
-      setTimeout(() => location.reload(), 600);
-    } else {
-      location.reload();
-    }
-  });
+  document.getElementById("applyUpdateBtn")?.addEventListener("click", clearCachesAndReload);
+  document.getElementById("syncApplyUpdateBtn")?.addEventListener("click", clearCachesAndReload);
+  document.getElementById("fixitCacheBtn")?.addEventListener("click", clearCachesAndReload);
 
   document.getElementById("fixitRepairBtn").addEventListener("click", () => {
     const report = repairStoreData(); saveState(true); initAll();
     document.getElementById("fixitLog").textContent = report;
-  });
-  document.getElementById("fixitCacheBtn").addEventListener("click", async () => {
-    if ("caches" in window) { const keys = await caches.keys(); await Promise.all(keys.map((k) => caches.delete(k))); }
-    location.reload();
   });
   document.getElementById("fixitResetAllBtn").addEventListener("click", () => {
     if (!confirm("Wirklich ALLE Spielstände und Charaktere löschen?")) return;
