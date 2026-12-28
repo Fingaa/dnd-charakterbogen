@@ -877,11 +877,8 @@ function bindInputs() {
     const existingIdx = store.customSpells.findIndex((s) => s.name.toLowerCase() === name.toLowerCase());
     const spellObj = { name, level, school, dice, cast, range, short: shortDesc, desc, custom: true };
 
-    if (existingIdx >= 0) {
-      store.customSpells[existingIdx] = spellObj;
-    } else {
-      store.customSpells.push(spellObj);
-    }
+    if (existingIdx >= 0) store.customSpells[existingIdx] = spellObj;
+    else store.customSpells.push(spellObj);
 
     saveState(true);
     e.target.reset();
@@ -1103,4 +1100,3 @@ initServiceWorker();
 loadState();
 initAll();
 bindInputs();
-```[cite: 22, 23]
