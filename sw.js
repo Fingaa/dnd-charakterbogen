@@ -1,4 +1,5 @@
-const CACHE_NAME = "dnd5e-2024-bogen-v4";
+const APP_VERSION = "v4.1";
+const CACHE_NAME = "dnd5e-2024-bogen-" + APP_VERSION;
 const ASSETS = [
   "./",
   "./index.html",
@@ -23,5 +24,19 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  event.respondWith(caches.match(event.request).then((cached) => cached || fetch(event.request)));
+  if (event.request.method !== "GET") return;
+  event.respondWith(
+    caches.match(event.request).then((cached) => {
+      const fetchPromise = fetch(event.request)
+        .then((res) => {
+          if (res && res.ok && new URL(event.request.url).origin === location.origin) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => cached);
+      return cached || fetchPromise;
+    })
+  );
 });

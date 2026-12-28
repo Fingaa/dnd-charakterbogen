@@ -1,4 +1,21 @@
+const APP_VERSION = "v4.1";
 const STORAGE_KEY = "dnd5e_2024_multi_v4";
+const LAST_BACKUP_KEY = "dnd5e_2024_last_backup";
+
+let pendingWorker = null;
+let swRegistration = null;
+let showManualOverrides = false;
+let savesCollapsed = false;
+let skillsCollapsed = false;
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add("visible");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove("visible"), 1800);
+}
 
 function makeFixitCharacter() {
   return {
@@ -21,12 +38,7 @@ function makeFixitCharacter() {
     skills: { arcana: 1, persuasion: 1 },
     deathSaves: { s1: false, s2: false, s3: false, f1: false, f2: false, f3: false },
     myWeapons: ["Dolch", "Kampfstab"],
-    mySpells: [
-      "Magisches Geschoss",
-      "Brennende Hände",
-      "Nebelschritt",
-      "Unsichtbarkeit"
-    ],
+    mySpells: ["Magisches Geschoss", "Brennende Hände", "Nebelschritt", "Unsichtbarkeit"],
     feats: [
       { name: "Dunkelsicht", summary: "Siehst im Dunkeln bis 18 m als Graustufen." },
       { name: "Gnomenschläue", summary: "Vorteil bei INT-, WIS- und CHA-Rettungswürfen gegen Magie." },
@@ -83,15 +95,7 @@ function makeDefaultCharacter(name = "Held 1", className = "Waldläufer", caster
     usedSlots: [0,0,0,0,0,0,0,0,0],
     selectedTermId: "rettungswurf",
     sessions: [
-      {
-        id: sid,
-        title: "Sitzung 1",
-        date: new Date().toISOString().slice(0, 10),
-        location: "",
-        npcs: "",
-        quests: "",
-        summary: ""
-      }
+      { id: sid, title: "Sitzung 1", date: new Date().toISOString().slice(0, 10), location: "", npcs: "", quests: "", summary: "" }
     ],
     activeSessionId: sid
   };
@@ -106,25 +110,25 @@ let store = {
   ]
 };
 
-
 function getAllSpells() {
   const custom = Array.isArray(store.customSpells) ? store.customSpells : [];
   return [...SPELLS_DE, ...custom];
 }
-
 function getChar() {
   return store.characters.find((c) => c.id === store.activeId) || store.characters[0];
 }
-
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
-}
-
 function mod(score) { return Math.floor(((parseInt(score, 10) || 10) - 10) / 2); }
 function fmtMod(m) { return m >= 0 ? "+" + m : String(m); }
 function profBonus(level) {
   const l = Math.max(1, Math.min(20, parseInt(level, 10) || 1));
   return Math.ceil(l / 4) + 1;
+}
+function esc(s) {
+  return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function initials(name) {
+  const parts = String(name || "DN").trim().split(/\s+/);
+  return ((parts[0]?.[0] || "") + (parts[1]?.[0] || parts[0]?.[1] || "")).toUpperCase() || "DN";
 }
 
 function repairStoreData() {
@@ -148,7 +152,7 @@ function repairStoreData() {
     merged.skillOverrides = (c.skillOverrides && typeof c.skillOverrides === "object") ? c.skillOverrides : {};
     if (!Array.isArray(c.usedSlots) || c.usedSlots.length !== 9) {
       merged.usedSlots = [0,0,0,0,0,0,0,0,0];
-      log.push(`• Zauberplätze bei '${merged.charName || base.charName}' repariert.`);
+      log.push(`• Zauberplätze bei '${merged.charName}' repariert.`);
     } else {
       merged.usedSlots = c.usedSlots.map((n) => Math.max(0, parseInt(n, 10) || 0));
     }
@@ -161,10 +165,7 @@ function repairStoreData() {
     }
     return merged;
   });
-  if (!store.characters.some((c) => c.id === store.activeId)) {
-    store.activeId = store.characters[0].id;
-    log.push("• Aktiver Charakter-ID neu verknüpft.");
-  }
+  if (!store.characters.some((c) => c.id === store.activeId)) store.activeId = store.characters[0].id;
   if (log.length === 0) log.push("✓ Alles sauber – keine Fehler gefunden.");
   return log.join("\n");
 }
@@ -178,9 +179,9 @@ function loadState() {
       store.characters.unshift(charObj);
       store.activeId = charObj.id;
       repairStoreData();
-      saveState();
+      saveState(false);
       history.replaceState(null, "", location.pathname + location.search);
-      alert("Charakter aus dem Teilen-Link wurde als neuer Charakter hinzugefügt!");
+      showToast("Charakter importiert");
       return;
     } catch (e) {}
   }
@@ -188,49 +189,74 @@ function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.characters)) {
-        store = parsed;
-      }
+      if (parsed && Array.isArray(parsed.characters)) store = parsed;
     }
   } catch (e) {}
   repairStoreData();
 }
 
-function saveState() {
+function saveState(toast = false) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
     const el = document.getElementById("saveStatus");
     if (el) {
       el.textContent = "Gespeichert ✓";
-      setTimeout(() => (el.textContent = "Automatisch gespeichert"), 1200);
+      setTimeout(() => (el.textContent = "Lokal gespeichert"), 1200);
     }
+    if (toast) showToast("Gespeichert");
   } catch (e) {}
 }
 
-function renderCharTabs() {
-  const el = document.getElementById("charTabs");
-  el.innerHTML = "";
-  store.characters.forEach((c) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "char-tab" + (c.id === store.activeId ? " active" : "");
-    btn.textContent = `${c.charName || "Unbenannt"} (St. ${c.charLevel || 1})`;
-    btn.addEventListener("click", () => {
-      store.activeId = c.id;
-      saveState();
-      initAll();
-    });
-    el.appendChild(btn);
+function updateNetworkPill() {
+  const el = document.getElementById("netStatusPill");
+  if (!el) return;
+  const online = navigator.onLine;
+  el.textContent = online ? "Online" : "Offline";
+  el.classList.toggle("offline", !online);
+}
+
+function renderVersionUI() {
+  ["headerVersionTag", "syncVersionBadge"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = APP_VERSION;
   });
+  const ft = document.getElementById("footerVersionText");
+  if (ft) ft.textContent = `D&D 5e (2024) Charakterbogen ${APP_VERSION} • Fan-Projekt • Lokaler Speicher`;
+  const last = localStorage.getItem(LAST_BACKUP_KEY);
+  const lb = document.getElementById("lastBackupLabel");
+  if (lb) lb.textContent = last ? `Letztes Backup: ${last}` : "Letztes Backup: noch keines";
+}
+
+function renderCharSelect() {
+  const sel = document.getElementById("heroCharSelect");
+  if (!sel) return;
+  sel.innerHTML = store.characters.map((c) =>
+    `<option value="${esc(c.id)}" ${c.id === store.activeId ? "selected" : ""}>${esc(c.charName || "Unbenannt")} (St. ${c.charLevel || 1})</option>`
+  ).join("");
 }
 
 function renderHeaderAndStats() {
   const c = getChar();
   const lvl = Math.max(1, Math.min(20, parseInt(c.charLevel, 10) || 1));
   const pb = profBonus(lvl);
+  const init = mod(c.abilities.dex);
+  const hp = parseInt(c.charHP, 10) || 0;
+  const hpMax = Math.max(1, parseInt(c.charHPMax, 10) || 1);
+  const pct = Math.max(0, Math.min(100, (hp / hpMax) * 100));
+  const percRank = c.skills?.perception || 0;
+  const passivePerc = 10 + mod(c.abilities.wis) + percRank * pb;
+
+  document.getElementById("heroAvatar").textContent = initials(c.charName);
+  document.getElementById("heroMetaLine").textContent =
+    [c.charSpecies, `${c.charClassName || "Held"} Stufe ${lvl}`, c.charBackground].filter(Boolean).join(" • ");
+  document.getElementById("heroHpMaxLabel").textContent = `Max: ${hpMax}`;
+  document.getElementById("heroHpDisplay").textContent = `${hp} / ${hpMax}`;
+  document.getElementById("heroHpBar").style.width = `${pct}%`;
+  document.getElementById("heroAC").textContent = `🛡️ ${c.charAC ?? 12}`;
+  document.getElementById("computedInit").textContent = fmtMod(init);
   document.getElementById("computedProf").textContent = fmtMod(pb);
-  document.getElementById("computedInit").textContent = fmtMod(mod(c.abilities.dex));
-  document.getElementById("headerCharBadge").textContent = `${c.charName || "Charakter"} • Stufe ${lvl} • ÜB ${fmtMod(pb)}`;
+  document.getElementById("heroPassivePerc").textContent = String(passivePerc);
+  document.getElementById("headerCharBadge").textContent = `${c.charName || "Charakter"} • St. ${lvl} • ÜB ${fmtMod(pb)}`;
 }
 
 function renderAbilities() {
@@ -255,6 +281,22 @@ function renderAbilities() {
   });
 }
 
+function renderCheckJumpDropdown() {
+  const c = getChar();
+  const pb = profBonus(c.charLevel);
+  const sel = document.getElementById("checkJumpSelect");
+  if (!sel) return;
+  const saveOpts = ABILITIES_DE.map((ab) => {
+    const total = mod(c.abilities[ab.key]) + (c.savingThrows[ab.key] ? pb : 0);
+    return `<option value="save:${ab.key}">Rettung: ${ab.name} (${fmtMod(total)})</option>`;
+  });
+  const skillOpts = SKILLS_DE.map((sk) => {
+    const total = mod(c.abilities[sk.ability]) + (c.skills[sk.key] || 0) * pb;
+    return `<option value="skill:${sk.key}">${sk.name} (${fmtMod(total)})</option>`;
+  });
+  sel.innerHTML = `<option value="">Schnellauswahl…</option><optgroup label="Rettungswürfe">${saveOpts.join("")}</optgroup><optgroup label="Fertigkeiten">${skillOpts.join("")}</optgroup>`;
+}
+
 function renderSavingThrows() {
   const c = getChar();
   const pb = profBonus(c.charLevel);
@@ -270,46 +312,38 @@ function renderSavingThrows() {
 
     const row = document.createElement("div");
     row.className = "check-row";
+    row.dataset.checkKey = `save:${ab.key}`;
     row.innerHTML = `
       <div class="check-left">
         <span class="prof-dot">${isProf ? "●" : "○"}</span>
         <span>${ab.name}</span>
       </div>
       <div class="check-right">
-        ${hasOverride
+        ${hasOverride && showManualOverrides
           ? `<input type="number" class="manual-bonus-input" value="${total}" aria-label="${ab.name} Bonus manuell" />`
-          : `<span class="check-bonus">${fmtMod(total)}</span>`
+          : `<span class="check-bonus">${fmtMod(total)}${hasOverride ? " ✎" : ""}</span>`
         }
-        <button type="button" class="btn-mini ${hasOverride ? "active" : ""}" title="Bonus manuell anpassen / zurücksetzen">${hasOverride ? "Auto" : "✎"}</button>
+        ${showManualOverrides ? `<button type="button" class="btn-mini ${hasOverride ? "active" : ""}">${hasOverride ? "Auto" : "✎"}</button>` : ""}
       </div>
     `;
-
     row.querySelector(".check-left").addEventListener("click", () => {
       c.savingThrows[ab.key] = !c.savingThrows[ab.key];
-      saveState();
-      renderSavingThrows();
+      saveState(); renderSavingThrows(); renderCheckJumpDropdown();
     });
-
     const inp = row.querySelector(".manual-bonus-input");
     if (inp) {
       inp.addEventListener("click", (e) => e.stopPropagation());
-      inp.addEventListener("input", (e) => {
-        c.savingThrowOverrides[ab.key] = parseInt(e.target.value, 10) || 0;
-        saveState();
+      inp.addEventListener("input", (e) => { c.savingThrowOverrides[ab.key] = parseInt(e.target.value, 10) || 0; saveState(); });
+    }
+    const mini = row.querySelector(".btn-mini");
+    if (mini) {
+      mini.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (hasOverride) delete c.savingThrowOverrides[ab.key];
+        else c.savingThrowOverrides[ab.key] = autoTotal;
+        saveState(); renderSavingThrows(); renderCheckJumpDropdown();
       });
     }
-
-    row.querySelector(".btn-mini").addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (hasOverride) {
-        delete c.savingThrowOverrides[ab.key];
-      } else {
-        c.savingThrowOverrides[ab.key] = autoTotal;
-      }
-      saveState();
-      renderSavingThrows();
-    });
-
     el.appendChild(row);
   });
 }
@@ -338,11 +372,8 @@ function renderSkills() {
       const hasOverride = Object.prototype.hasOwnProperty.call(c.skillOverrides, top.key) && c.skillOverrides[top.key] !== "" && c.skillOverrides[top.key] !== null;
       const total = hasOverride ? (parseInt(c.skillOverrides[top.key], 10) || 0) : autoTotal;
       banner.classList.add("visible");
-      banner.innerHTML = `
-        <span>🎲 <strong>${top.name}</strong> → Attribut: <strong>${abObj.name}</strong> (${abObj.short}) ${hasOverride ? "• manuell" : ""}</span>
-        <span class="check-bonus">W20 ${fmtMod(total)}</span>
-      `;
-    } else if (q && matches.length === 0) {
+      banner.innerHTML = `<span>🎲 <strong>${top.name}</strong> → <strong>${abObj.name}</strong> (${abObj.short})</span><span class="check-bonus">W20 ${fmtMod(total)}</span>`;
+    } else if (q) {
       banner.classList.add("visible");
       banner.innerHTML = `<span>Keine Fertigkeit für „${esc(q)}“ gefunden.</span>`;
     } else {
@@ -361,46 +392,38 @@ function renderSkills() {
 
     const row = document.createElement("div");
     row.className = "check-row";
+    row.dataset.checkKey = `skill:${sk.key}`;
     row.innerHTML = `
       <div class="check-left">
         <span class="prof-dot">${icon}</span>
         <span>${sk.name} <span class="ability-tag">(${abObj.short})</span></span>
       </div>
       <div class="check-right">
-        ${hasOverride
+        ${hasOverride && showManualOverrides
           ? `<input type="number" class="manual-bonus-input" value="${total}" aria-label="${sk.name} Bonus manuell" />`
-          : `<span class="check-bonus">${fmtMod(total)}</span>`
+          : `<span class="check-bonus">${fmtMod(total)}${hasOverride ? " ✎" : ""}</span>`
         }
-        <button type="button" class="btn-mini ${hasOverride ? "active" : ""}" title="Bonus manuell anpassen / zurücksetzen">${hasOverride ? "Auto" : "✎"}</button>
+        ${showManualOverrides ? `<button type="button" class="btn-mini ${hasOverride ? "active" : ""}">${hasOverride ? "Auto" : "✎"}</button>` : ""}
       </div>
     `;
-
     row.querySelector(".check-left").addEventListener("click", () => {
       c.skills[sk.key] = (rank + 1) % 3;
-      saveState();
-      renderSkills();
+      saveState(); renderSkills(); renderHeaderAndStats(); renderCheckJumpDropdown();
     });
-
     const inp = row.querySelector(".manual-bonus-input");
     if (inp) {
       inp.addEventListener("click", (e) => e.stopPropagation());
-      inp.addEventListener("input", (e) => {
-        c.skillOverrides[sk.key] = parseInt(e.target.value, 10) || 0;
-        saveState();
+      inp.addEventListener("input", (e) => { c.skillOverrides[sk.key] = parseInt(e.target.value, 10) || 0; saveState(); });
+    }
+    const mini = row.querySelector(".btn-mini");
+    if (mini) {
+      mini.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (hasOverride) delete c.skillOverrides[sk.key];
+        else c.skillOverrides[sk.key] = autoTotal;
+        saveState(); renderSkills(); renderCheckJumpDropdown();
       });
     }
-
-    row.querySelector(".btn-mini").addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (hasOverride) {
-        delete c.skillOverrides[sk.key];
-      } else {
-        c.skillOverrides[sk.key] = autoTotal;
-      }
-      saveState();
-      renderSkills();
-    });
-
     el.appendChild(row);
   });
 }
@@ -419,26 +442,21 @@ function openSpellModal(spellName) {
 function renderSheetSpells() {
   const c = getChar();
   const picker = document.getElementById("sheetSpellPicker");
-  picker.innerHTML = getAllSpells().map((s) => `<option value="${s.name}">${s.name} (${s.level === 0 ? "Trick" : "Grad " + s.level})</option>`).join("");
-
+  picker.innerHTML = getAllSpells().map((s) => `<option value="${esc(s.name)}">${esc(s.name)} (${s.level === 0 ? "Trick" : "Grad " + s.level})</option>`).join("");
   const maxArr = getMaxSlotsFor(c.casterType, c.charLevel);
   const list = document.getElementById("sheetSpellsList");
   list.innerHTML = "";
   if (!c.mySpells || c.mySpells.length === 0) {
-    list.innerHTML = `<p class="hint">Noch keine Zauber ausgewählt. Wähle oben einen Zauber aus und klicke auf „+ Zauber hinzufügen“.</p>`;
+    list.innerHTML = `<p class="hint">Noch keine Zauber ausgewählt.</p>`;
     return;
   }
-
   c.mySpells.forEach((sName, idx) => {
     const s = getAllSpells().find((x) => x.name === sName);
     if (!s) return;
     const card = document.createElement("div");
     card.className = "sheet-spell-card";
-    const lvlLabel = s.level === 0 ? "Zaubertrick" : "Grad " + s.level;
-    let actionHtml = "";
-    if (s.level === 0) {
-      actionHtml = `<button type="button" class="btn-cast btn-cantrip">✨ Trick wirken</button>`;
-    } else {
+    let actionHtml = `<button type="button" class="btn-cast btn-cantrip">✨ Trick wirken</button>`;
+    if (s.level > 0) {
       const opts = [];
       for (let g = s.level; g <= 9; g++) {
         const max = maxArr[g - 1];
@@ -450,26 +468,16 @@ function renderSheetSpells() {
         ? `<select class="cast-select">${opts.join("")}</select><button type="button" class="btn-cast" ${hasAny ? "" : "disabled"}>⚡ Wirken</button>`
         : `<button type="button" class="btn-cast" disabled>Kein Platz</button>`;
     }
-
     card.innerHTML = `
       <div>
-        <div class="sheet-spell-top">
-          <strong>${s.name}</strong>
-          <button type="button" class="spell-link-btn">Kompletter Zauber →</button>
-        </div>
-        <div class="item-meta">${lvlLabel} • ${s.dice} • ${s.cast}</div>
-        <p class="sheet-spell-short">${s.short}</p>
+        <div class="sheet-spell-top"><strong>${esc(s.name)}</strong><button type="button" class="spell-link-btn">Details →</button></div>
+        <div class="item-meta">${s.level === 0 ? "Zaubertrick" : "Grad " + s.level} • ${esc(s.dice)} • ${esc(s.cast)}</div>
+        <p class="sheet-spell-short">${esc(s.short)}</p>
       </div>
-      <div class="cast-row">
-        ${actionHtml}
-        <button type="button" class="btn-danger" title="Entfernen">✕</button>
-      </div>
+      <div class="cast-row">${actionHtml}<button type="button" class="btn-danger">✕</button></div>
     `;
-
     card.querySelector(".spell-link-btn").addEventListener("click", () => openSpellModal(s.name));
-    const delBtn = card.querySelector(".btn-danger");
-    delBtn.addEventListener("click", () => { c.mySpells.splice(idx, 1); saveState(); renderSheetSpells(); });
-
+    card.querySelector(".btn-danger").addEventListener("click", () => { c.mySpells.splice(idx, 1); saveState(true); renderSheetSpells(); });
     const castBtn = card.querySelector(".btn-cast");
     const sel = card.querySelector(".cast-select");
     if (castBtn && s.level > 0 && sel) {
@@ -477,9 +485,11 @@ function renderSheetSpells() {
         const gIdx = parseInt(sel.value, 10) - 1;
         if ((c.usedSlots[gIdx] || 0) < maxArr[gIdx]) {
           c.usedSlots[gIdx] = (c.usedSlots[gIdx] || 0) + 1;
-          saveState(); renderSlots(); renderSheetSpells(); renderSpells();
+          saveState(true); renderSlots(); renderSheetSpells(); renderSpells();
         }
       });
+    } else if (castBtn && s.level === 0) {
+      castBtn.addEventListener("click", () => showToast(`${s.name} gewirkt`));
     }
     list.appendChild(card);
   });
@@ -489,15 +499,11 @@ function renderFeats() {
   const c = getChar();
   const el = document.getElementById("featsList");
   el.innerHTML = "";
-  if (!c.feats || c.feats.length === 0) {
-    el.innerHTML = `<p class="hint">Noch keine Merkmale eingetragen.</p>`;
-    return;
-  }
-  c.feats.forEach((f, idx) => {
+  (c.feats || []).forEach((f, idx) => {
     const row = document.createElement("div");
     row.className = "feat-item";
-    row.innerHTML = `<div><strong>${f.name}</strong><span class="feat-summary">${f.summary || ""}</span></div><button type="button" class="btn-danger">✕</button>`;
-    row.querySelector("button").addEventListener("click", () => { c.feats.splice(idx, 1); saveState(); renderFeats(); });
+    row.innerHTML = `<div><strong>${esc(f.name)}</strong><span class="feat-summary">${esc(f.summary || "")}</span></div><button type="button" class="btn-danger">✕</button>`;
+    row.querySelector("button").addEventListener("click", () => { c.feats.splice(idx, 1); saveState(true); renderFeats(); });
     el.appendChild(row);
   });
 }
@@ -506,58 +512,48 @@ function renderMyWeapons() {
   const c = getChar();
   const el = document.getElementById("myWeaponsList");
   el.innerHTML = "";
-  if (!c.myWeapons || c.myWeapons.length === 0) {
-    el.innerHTML = `<p class="hint">Noch keine Waffen ausgewählt. Klicke auf „+ Aus Liste wählen“.</p>`;
-    return;
-  }
-  c.myWeapons.forEach((wName, idx) => {
+  (c.myWeapons || []).forEach((wName, idx) => {
     const w = WEAPONS_DE.find((x) => x.name === wName);
     if (!w) return;
     const item = document.createElement("div");
     item.className = "my-weapon-item";
-    item.innerHTML = `<div><strong>${w.name}</strong> • ${w.damage}<div class="my-weapon-meta">Meisterschaft: ${w.mastery} • ${w.properties}</div></div><button type="button" class="btn-danger">✕</button>`;
-    item.querySelector("button").addEventListener("click", () => { c.myWeapons.splice(idx, 1); saveState(); renderMyWeapons(); });
+    item.innerHTML = `<div><strong>${esc(w.name)}</strong> • ${esc(w.damage)}<div class="my-weapon-meta">Meisterschaft: ${esc(w.mastery)} • ${esc(w.properties)}</div></div><button type="button" class="btn-danger">✕</button>`;
+    item.querySelector("button").addEventListener("click", () => { c.myWeapons.splice(idx, 1); saveState(true); renderMyWeapons(); });
     el.appendChild(item);
   });
 }
 
 function getHighestSpellLevel() {
-  const c = getChar();
-  const maxArr = getMaxSlotsFor(c.casterType, c.charLevel);
-  let highest = 0;
-  for (let i = 0; i < maxArr.length; i++) if (maxArr[i] > 0) highest = i + 1;
-  return highest;
+  const maxArr = getMaxSlotsFor(getChar().casterType, getChar().charLevel);
+  let h = 0;
+  for (let i = 0; i < maxArr.length; i++) if (maxArr[i] > 0) h = i + 1;
+  return h;
 }
 
 function renderSlots() {
   const c = getChar();
   const container = document.getElementById("slotsContainer");
   const preview = document.getElementById("sheetSlotsPreview");
-  container.innerHTML = "";
-  preview.innerHTML = "";
+  container.innerHTML = ""; preview.innerHTML = "";
   const maxArr = getMaxSlotsFor(c.casterType, c.charLevel);
-
   if (c.casterType === "none") {
-    container.innerHTML = `<p class="hint">Diese Klasse besitzt keine Zauberplätze.</p>`;
+    container.innerHTML = `<p class="hint">Keine Zauberplätze.</p>`;
     preview.innerHTML = `<span class="hint">Kein Zauberwirker</span>`;
     return;
   }
-
   for (let i = 0; i < 9; i++) {
     const max = maxArr[i];
     if (max <= 0) continue;
-    const used = Math.min(c.usedSlots[i] || 0, max);
-    const remaining = max - used;
+    const rem = max - Math.min(c.usedSlots[i] || 0, max);
     const pill = document.createElement("span");
     pill.className = "mini-slot-pill";
-    pill.textContent = `Grad ${i + 1}: ${remaining}/${max}`;
+    pill.textContent = `Grad ${i + 1}: ${rem}/${max}`;
     preview.appendChild(pill);
-
     let pips = "";
-    for (let p = 0; p < max; p++) pips += `<span class="pip ${p >= remaining ? "used" : ""}"></span>`;
+    for (let p = 0; p < max; p++) pips += `<span class="pip ${p >= rem ? "used" : ""}"></span>`;
     const card = document.createElement("div");
     card.className = "slot-card";
-    card.innerHTML = `<div class="slot-title">Grad ${i + 1}</div><div class="slot-count">${remaining} / ${max}</div><div class="slot-pips">${pips}</div>`;
+    card.innerHTML = `<div class="slot-title">Grad ${i + 1}</div><div class="slot-count">${rem} / ${max}</div><div class="slot-pips">${pips}</div>`;
     container.appendChild(card);
   }
 }
@@ -570,48 +566,29 @@ function renderSpells() {
   const list = document.getElementById("spellList");
   const countHint = document.getElementById("spellCountHint");
   list.innerHTML = "";
-
   const all = getAllSpells();
   const filtered = all.filter((s) => {
-    const matchesText = !q || (s.name + " " + s.school + " " + s.short + " " + s.desc + " " + (s.dice || "")).toLowerCase().includes(q);
-    if (!matchesText) return false;
-    if (onlyCastable) return s.level === 0 || (c.casterType !== "none" && s.level <= highestAllowed);
-    return true;
+    const ok = !q || (s.name + " " + s.school + " " + s.short + " " + s.desc + " " + (s.dice || "")).toLowerCase().includes(q);
+    if (!ok) return false;
+    return !onlyCastable || s.level === 0 || (c.casterType !== "none" && s.level <= highestAllowed);
   });
-
-  if (countHint) {
-    countHint.textContent = `${filtered.length} von ${all.length} Zaubern angezeigt`;
-  }
-
+  if (countHint) countHint.textContent = `${filtered.length} von ${all.length} Zaubern angezeigt`;
   filtered.forEach((s) => {
-    const onSheet = Array.isArray(c.mySpells) && c.mySpells.includes(s.name);
+    const onSheet = (c.mySpells || []).includes(s.name);
     const el = document.createElement("article");
     el.className = "item-card";
-    const lvlLabel = s.level === 0 ? "Zaubertrick" : "Grad " + s.level;
     el.innerHTML = `
       <div>
         <h3>${esc(s.name)}</h3>
-        <div class="item-meta">${lvlLabel} • ${esc(s.school)} • ${esc(s.cast || "")} • ${esc(s.range || "")}</div>
+        <div class="item-meta">${s.level === 0 ? "Zaubertrick" : "Grad " + s.level} • ${esc(s.school)} • ${esc(s.cast || "")}</div>
         <span class="item-pill">${esc(s.dice || "Effekt")}</span>
-        <p><strong>Kurz:</strong> ${esc(s.short)}</p>
-        <p>${esc(s.desc || s.short)}</p>
+        <p>${esc(s.short)}</p>
       </div>
-      <div class="cast-row">
-        <button type="button" class="btn-cast ${onSheet ? "btn-cantrip" : ""}">
-          ${onSheet ? "✓ Auf Charakterbogen" : "+ Auf Charakterbogen"}
-        </button>
-      </div>
+      <div class="cast-row"><button type="button" class="btn-cast ${onSheet ? "btn-cantrip" : ""}">${onSheet ? "✓ Auf Charakterbogen" : "+ Auf Charakterbogen"}</button></div>
     `;
     el.querySelector("button").addEventListener("click", () => {
-      if (!Array.isArray(c.mySpells)) c.mySpells = [];
-      if (!c.mySpells.includes(s.name)) {
-        c.mySpells.push(s.name);
-        saveState();
-        renderSheetSpells();
-        renderSpells();
-      } else {
-        switchTab("sheet");
-      }
+      if (!onSheet) { c.mySpells.push(s.name); saveState(true); renderSheetSpells(); renderSpells(); }
+      else switchTab("sheet");
     });
     list.appendChild(el);
   });
@@ -627,25 +604,18 @@ function renderWeapons() {
     el.className = "item-card";
     el.innerHTML = `
       <div>
-        <h3>${w.name}</h3>
-        <div class="item-meta">${w.category} • ${w.weight} • ${w.cost}</div>
-        <span class="item-pill">Schaden: ${w.damage}</span>
-        <p><strong>Meisterschaft:</strong> ${w.mastery}</p>
-        <p><strong>Eigenschaften:</strong> ${w.properties}</p>
+        <h3>${esc(w.name)}</h3>
+        <div class="item-meta">${esc(w.category)} • ${esc(w.weight)} • ${esc(w.cost)}</div>
+        <span class="item-pill">Schaden: ${esc(w.damage)}</span>
+        <p><strong>Meisterschaft:</strong> ${esc(w.mastery)}</p>
       </div>
       <div class="cast-row"><button type="button" class="btn-cast">+ Auf Charakterbogen</button></div>
     `;
     el.querySelector("button").addEventListener("click", () => {
-      if (!c.myWeapons.includes(w.name)) { c.myWeapons.push(w.name); saveState(); renderMyWeapons(); }
-      el.querySelector("button").textContent = "✓ Auf Bogen hinzugefügt";
-      setTimeout(() => (el.querySelector("button").textContent = "+ Auf Charakterbogen"), 1200);
+      if (!c.myWeapons.includes(w.name)) { c.myWeapons.push(w.name); saveState(true); renderMyWeapons(); }
     });
     list.appendChild(el);
   });
-}
-
-function esc(s) {
-  return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 function renderSessions() {
@@ -654,90 +624,39 @@ function renderSessions() {
   const listEl = document.getElementById("sessionList");
   const editorEl = document.getElementById("sessionEditor");
   if (!listEl || !editorEl) return;
-
-  const filtered = (c.sessions || []).filter((s) => {
-    if (!q) return true;
-    return [s.title, s.date, s.location, s.npcs, s.quests, s.summary].some((v) => (v || "").toLowerCase().includes(q));
-  });
-
-  listEl.innerHTML = filtered.length ? "" : `<p class="hint">Keine passenden Sitzungen gefunden.</p>`;
-  filtered.forEach((s) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "session-item" + (s.id === c.activeSessionId ? " active" : "");
-    btn.innerHTML = `
-      <div class="session-item-top"><span>${esc(s.title || "Sitzung")}</span><span class="session-item-date">${esc(s.date || "")}</span></div>
-      <div class="session-item-sub">${esc(s.location || s.summary || "Noch keine Notizen")}</div>
-    `;
-    btn.addEventListener("click", () => { c.activeSessionId = s.id; saveState(); renderSessions(); });
-    listEl.appendChild(btn);
-  });
-
-  const active = (c.sessions || []).find((s) => s.id === c.activeSessionId) || c.sessions[0];
-  if (!active) { editorEl.innerHTML = `<p class="hint">Keine Sitzung ausgewählt.</p>`; return; }
-  c.activeSessionId = active.id;
-
-  editorEl.innerHTML = `
-    <div class="card-head-row">
-      <strong>Sitzungsnotizen bearbeiten</strong>
-      <button type="button" class="btn-danger" id="delSessionBtn">🗑️ Löschen</button>
-    </div>
-    <div class="session-grid-2">
-      <label>Titel<input type="text" id="sessTitle" value="${esc(active.title)}" /></label>
-      <label>Datum<input type="date" id="sessDate" value="${esc(active.date)}" /></label>
-    </div>
-    <div class="session-grid-2">
-      <label>Orte<input type="text" id="sessLocation" value="${esc(active.location)}" placeholder="z. B. Taverne, Ruinen..." /></label>
-      <label>NPCs &amp; Fraktionen<input type="text" id="sessNPCs" value="${esc(active.npcs)}" placeholder="z. B. Hafenmeister..." /></label>
-    </div>
-    <label>Offene Quests &amp; Hinweise
-      <input type="text" id="sessQuests" value="${esc(active.quests)}" placeholder="Was steht als Nächstes an?" />
-    </label>
-    <label>Zusammenfassung &amp; Ereignisse
-      <textarea id="sessSummary" rows="8" placeholder="Was ist in dieser Session passiert?">${esc(active.summary)}</textarea>
-    </label>
-  `;
-
-  const bindField = (id, key) => {
-    document.getElementById(id).addEventListener("input", (e) => {
-      active[key] = e.target.value;
-      saveState();
-      if (key === "title" || key === "date" || key === "location") renderSessionsListOnly();
-    });
-  };
-  bindField("sessTitle", "title");
-  bindField("sessDate", "date");
-  bindField("sessLocation", "location");
-  bindField("sessNPCs", "npcs");
-  bindField("sessQuests", "quests");
-  bindField("sessSummary", "summary");
-
-  document.getElementById("delSessionBtn").addEventListener("click", () => {
-    if (c.sessions.length <= 1) return alert("Mindestens eine Sitzung muss erhalten bleiben.");
-    if (!confirm("Diese Sitzung wirklich löschen?")) return;
-    c.sessions = c.sessions.filter((x) => x.id !== active.id);
-    c.activeSessionId = c.sessions[0].id;
-    saveState(); renderSessions();
-  });
-}
-
-function renderSessionsListOnly() {
-  const c = getChar();
-  const q = (document.getElementById("sessionSearch")?.value || "").toLowerCase().trim();
-  const listEl = document.getElementById("sessionList");
-  if (!listEl) return;
   const filtered = (c.sessions || []).filter((s) => !q || [s.title, s.date, s.location, s.npcs, s.quests, s.summary].some((v) => (v || "").toLowerCase().includes(q)));
   listEl.innerHTML = "";
   filtered.forEach((s) => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "session-item" + (s.id === c.activeSessionId ? " active" : "");
-    btn.innerHTML = `
-      <div class="session-item-top"><span>${esc(s.title || "Sitzung")}</span><span class="session-item-date">${esc(s.date || "")}</span></div>
-      <div class="session-item-sub">${esc(s.location || s.summary || "Noch keine Notizen")}</div>
-    `;
+    btn.innerHTML = `<div class="session-item-top"><span>${esc(s.title || "Sitzung")}</span><span class="session-item-date">${esc(s.date || "")}</span></div><div class="session-item-sub">${esc(s.location || s.summary || "Noch keine Notizen")}</div>`;
     btn.addEventListener("click", () => { c.activeSessionId = s.id; saveState(); renderSessions(); });
     listEl.appendChild(btn);
+  });
+  const active = (c.sessions || []).find((s) => s.id === c.activeSessionId) || c.sessions[0];
+  if (!active) return;
+  editorEl.innerHTML = `
+    <div class="card-head-row"><strong>Sitzungsnotizen</strong><button type="button" class="btn-danger" id="delSessionBtn">🗑️ Löschen</button></div>
+    <div class="session-grid-2">
+      <label>Titel<input type="text" id="sessTitle" value="${esc(active.title)}" /></label>
+      <label>Datum<input type="date" id="sessDate" value="${esc(active.date)}" /></label>
+    </div>
+    <div class="session-grid-2">
+      <label>Orte<input type="text" id="sessLocation" value="${esc(active.location)}" /></label>
+      <label>NPCs<input type="text" id="sessNPCs" value="${esc(active.npcs)}" /></label>
+    </div>
+    <label>Quests<input type="text" id="sessQuests" value="${esc(active.quests)}" /></label>
+    <label>Zusammenfassung<textarea id="sessSummary" rows="7">${esc(active.summary)}</textarea></label>
+  `;
+  [["sessTitle","title"],["sessDate","date"],["sessLocation","location"],["sessNPCs","npcs"],["sessQuests","quests"],["sessSummary","summary"]].forEach(([id, k]) => {
+    document.getElementById(id).addEventListener("input", (e) => { active[k] = e.target.value; saveState(); });
+  });
+  document.getElementById("delSessionBtn").addEventListener("click", () => {
+    if (c.sessions.length <= 1) return showToast("Mindestens 1 Sitzung nötig");
+    c.sessions = c.sessions.filter((x) => x.id !== active.id);
+    c.activeSessionId = c.sessions[0].id;
+    saveState(true); renderSessions();
   });
 }
 
@@ -774,173 +693,223 @@ function openEditCharModal() {
   document.getElementById("modalCharLevel").value = c.charLevel || 1;
   document.getElementById("modalCharSpecies").value = c.charSpecies || "";
   document.getElementById("modalCharBackground").value = c.charBackground || "";
+  document.getElementById("modalCharAC").value = c.charAC ?? 12;
   document.getElementById("modalCasterType").value = c.casterType || "full";
   document.getElementById("modalCharXP").value = c.charXP || "";
   document.getElementById("editCharModal").hidden = false;
 }
 
-document.querySelectorAll(".tab-btn").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
-document.getElementById("gotoWeaponsBtn").addEventListener("click", () => switchTab("weapons"));
-document.getElementById("closeSpellModalBtn").addEventListener("click", () => { document.getElementById("spellModal").hidden = true; });
-document.getElementById("spellModal").addEventListener("click", (e) => { if (e.target.id === "spellModal") e.target.hidden = true; });
-
-document.getElementById("editCharBtn").addEventListener("click", openEditCharModal);
-document.getElementById("editCharBtnSheet").addEventListener("click", openEditCharModal);
-document.getElementById("closeEditCharModalBtn").addEventListener("click", () => { document.getElementById("editCharModal").hidden = true; });
-document.getElementById("cancelEditCharBtn").addEventListener("click", () => { document.getElementById("editCharModal").hidden = true; });
-document.getElementById("editCharModal").addEventListener("click", (e) => { if (e.target.id === "editCharModal") e.target.hidden = true; });
-document.getElementById("editCharForm").addEventListener("submit", (e) => {
-  e.preventDefault();
+function buildBackupFilename() {
   const c = getChar();
-  c.charName = document.getElementById("modalCharName").value.trim() || c.charName;
-  c.charClassName = document.getElementById("modalCharClassName").value.trim();
-  c.charLevel = Math.max(1, Math.min(20, parseInt(document.getElementById("modalCharLevel").value, 10) || 1));
-  c.charSpecies = document.getElementById("modalCharSpecies").value.trim();
-  c.charBackground = document.getElementById("modalCharBackground").value.trim();
-  c.casterType = document.getElementById("modalCasterType").value;
-  c.charXP = document.getElementById("modalCharXP").value.trim();
-  saveState();
-  document.getElementById("editCharModal").hidden = true;
-  initAll();
-});
+  const slug = (c.charName || "dnd").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "dnd";
+  const date = new Date().toISOString().slice(0, 10);
+  return `dnd-${slug}-${date}.json`;
+}
 
-document.getElementById("addCharBtn").addEventListener("click", () => {
-  const newC = makeDefaultCharacter("Held " + (store.characters.length + 1), "", "full");
-  store.characters.push(newC);
-  store.activeId = newC.id;
-  saveState(); initAll();
-});
-document.getElementById("dupCharBtn").addEventListener("click", () => {
-  const src = getChar();
-  const copy = JSON.parse(JSON.stringify(src));
-  copy.id = "char_" + Date.now();
-  copy.charName = (src.charName || "Held") + " (Kopie)";
-  store.characters.push(copy);
-  store.activeId = copy.id;
-  saveState(); initAll();
-});
-document.getElementById("delCharBtn").addEventListener("click", () => {
-  if (store.characters.length <= 1) return alert("Mindestens ein Charakter muss erhalten bleiben.");
-  const c = getChar();
-  if (!confirm(`Charakter '${c.charName || "Unbenannt"}' wirklich löschen?`)) return;
-  store.characters = store.characters.filter((x) => x.id !== c.id);
-  store.activeId = store.characters[0].id;
-  saveState(); initAll();
-});
+function recordBackupTimestamp() {
+  const ts = new Date().toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+  localStorage.setItem(LAST_BACKUP_KEY, ts);
+  renderVersionUI();
+}
 
-document.getElementById("addSessionBtn").addEventListener("click", () => {
-  const c = getChar();
-  const num = (c.sessions || []).length + 1;
-  const sid = "sess_" + Date.now();
-  c.sessions.unshift({
-    id: sid,
-    title: `Sitzung ${num}`,
-    date: new Date().toISOString().slice(0, 10),
-    location: "",
-    npcs: "",
-    quests: "",
-    summary: ""
-  });
-  c.activeSessionId = sid;
-  saveState();
-  renderSessions();
-});
-
-
-document.getElementById("customSpellForm").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const name = document.getElementById("csName").value.trim();
-  if (!name) return;
-  if (getAllSpells().some((s) => s.name.toLowerCase() === name.toLowerCase())) {
-    alert("Ein Zauber mit diesem Namen existiert bereits.");
-    return;
-  }
-  const newSpell = {
-    name,
-    level: Math.max(0, Math.min(9, parseInt(document.getElementById("csLevel").value, 10) || 0)),
-    school: document.getElementById("csSchool").value.trim() || "Hervorrufung",
-    dice: document.getElementById("csDice").value.trim() || "Effekt",
-    cast: document.getElementById("csCast").value.trim() || "1 Aktion",
-    range: document.getElementById("csRange").value.trim() || "Selbst",
-    short: document.getElementById("csShort").value.trim(),
-    desc: document.getElementById("csDesc").value.trim() || document.getElementById("csShort").value.trim()
-  };
-  if (!Array.isArray(store.customSpells)) store.customSpells = [];
-  store.customSpells.push(newSpell);
-  saveState();
-  e.target.reset();
-  document.getElementById("csLevel").value = 1;
-  document.getElementById("csSchool").value = "Hervorrufung";
-  document.getElementById("csCast").value = "1 Aktion";
-  document.getElementById("csRange").value = "18 m";
-  renderSheetSpells();
-  renderSpells();
-});
-
-document.getElementById("sheetAddSpellBtn").addEventListener("click", () => {
-  const c = getChar();
-  const sName = document.getElementById("sheetSpellPicker").value;
-  if (sName && !c.mySpells.includes(sName)) { c.mySpells.push(sName); saveState(); renderSheetSpells(); }
-});
-document.getElementById("addFeatBtn").addEventListener("click", () => {
-  const c = getChar();
-  const nameEl = document.getElementById("featNameInput");
-  const sumEl = document.getElementById("featSummaryInput");
-  const name = nameEl.value.trim();
-  if (!name) return;
-  c.feats.push({ name, summary: sumEl.value.trim() });
-  nameEl.value = ""; sumEl.value = "";
-  saveState(); renderFeats();
-});
-
-document.getElementById("longRestBtn").addEventListener("click", () => {
-  const c = getChar(); c.usedSlots = [0,0,0,0,0,0,0,0,0]; saveState(); renderSlots(); renderSpells(); renderSheetSpells();
-});
-document.getElementById("shortRestBtn").addEventListener("click", () => {
+function performShortRest() {
   const c = getChar();
   if (c.casterType === "warlock") {
-    c.usedSlots = [0,0,0,0,0,0,0,0,0]; saveState(); renderSlots(); renderSpells(); renderSheetSpells();
-    alert("Kurze Rast: Alle Paktmagie-Plätze wurden wiederhergestellt!");
+    c.usedSlots = [0,0,0,0,0,0,0,0,0];
+    saveState(true); renderSlots(); renderSpells(); renderSheetSpells();
+    showToast("Kurze Rast: Paktmagie aufgefüllt");
   } else {
-    alert("Kurze Rast: Nur Hexenmeister erhalten Zauberplätze bei einer Kurzen Rast zurück.");
+    showToast("Kurze Rast notiert");
   }
-});
+}
 
-const simpleInputs = ["charName","charClassName","charLevel","charSpecies","charBackground","casterType","charXP","charAC","charSpeed","charHP","charHPMax","charHPTemp","coinGP","coinSP","coinCP","sessionNotes"];
+function performLongRest() {
+  const c = getChar();
+  c.usedSlots = [0,0,0,0,0,0,0,0,0];
+  c.charHP = c.charHPMax;
+  c.charHPTemp = 0;
+  saveState(true); initAll();
+  showToast("Lange Rast: TP & Zauberplätze voll");
+}
+
+function initServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  window.addEventListener("load", async () => {
+    try {
+      swRegistration = await navigator.serviceWorker.register("./sw.js");
+      if (swRegistration.waiting) {
+        pendingWorker = swRegistration.waiting;
+        document.getElementById("updateBanner").hidden = false;
+      }
+      swRegistration.addEventListener("updatefound", () => {
+        const nw = swRegistration.installing;
+        if (!nw) return;
+        nw.addEventListener("statechange", () => {
+          if (nw.state === "installed" && navigator.serviceWorker.controller) {
+            pendingWorker = nw;
+            document.getElementById("updateBanner").hidden = false;
+            document.getElementById("updateStatusText").textContent = "Neue Version gefunden – bitte neu laden.";
+          }
+        });
+      });
+    } catch (e) {}
+  });
+}
+
 let inputsBound = false;
 function bindInputs() {
   if (inputsBound) return;
   inputsBound = true;
-  simpleInputs.forEach((id) => {
-    const el = document.getElementById(id);
-    el.addEventListener("input", () => {
+
+  document.querySelectorAll(".tab-btn").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
+  document.getElementById("gotoWeaponsBtn").addEventListener("click", () => switchTab("weapons"));
+  document.getElementById("heroCharSelect").addEventListener("change", (e) => { store.activeId = e.target.value; saveState(); initAll(); });
+
+  document.querySelectorAll("[data-hp-delta]").forEach((btn) => {
+    btn.addEventListener("click", () => {
       const c = getChar();
-      c[id] = el.value;
+      const delta = parseInt(btn.dataset.hpDelta, 10) || 0;
+      const max = Math.max(1, parseInt(c.charHPMax, 10) || 1);
+      c.charHP = Math.max(0, Math.min(max, (parseInt(c.charHP, 10) || 0) + delta));
       saveState(); renderHeaderAndStats();
-      if (id === "charName" || id === "charLevel") renderCharTabs();
-      if (id === "charLevel" || id === "casterType") { renderSavingThrows(); renderSkills(); renderSlots(); renderSpells(); renderSheetSpells(); }
+      document.getElementById("charHP").value = c.charHP;
     });
   });
 
+  document.getElementById("heroShortRestBtn").addEventListener("click", performShortRest);
+  document.getElementById("shortRestBtn").addEventListener("click", performShortRest);
+  document.getElementById("heroLongRestBtn").addEventListener("click", performLongRest);
+  document.getElementById("longRestBtn").addEventListener("click", performLongRest);
+
+  document.getElementById("toggleManualOverridesBtn").addEventListener("click", (e) => {
+    showManualOverrides = !showManualOverrides;
+    e.currentTarget.textContent = `✎ Manuell: ${showManualOverrides ? "An" : "Aus"}`;
+    e.currentTarget.classList.toggle("active", showManualOverrides);
+    renderSavingThrows(); renderSkills();
+  });
+
+  document.getElementById("toggleSavesCollapseBtn").addEventListener("click", (e) => {
+    savesCollapsed = !savesCollapsed;
+    document.getElementById("savingThrowsCollapse").hidden = savesCollapsed;
+    e.currentTarget.textContent = savesCollapsed ? "Aufklappen" : "Einklappen";
+  });
+
+  document.getElementById("toggleSkillsCollapseBtn").addEventListener("click", (e) => {
+    skillsCollapsed = !skillsCollapsed;
+    document.getElementById("skillsCollapse").hidden = skillsCollapsed;
+    e.currentTarget.textContent = skillsCollapsed ? "Aufklappen" : "Einklappen";
+  });
+
+  document.getElementById("checkJumpSelect").addEventListener("change", (e) => {
+    const val = e.target.value;
+    if (!val) return;
+    if (val.startsWith("save:")) { savesCollapsed = false; document.getElementById("savingThrowsCollapse").hidden = false; }
+    if (val.startsWith("skill:")) { skillsCollapsed = false; document.getElementById("skillsCollapse").hidden = false; }
+    const target = document.querySelector(`[data-check-key="${val}"]`);
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.style.borderColor = "var(--accent)";
+      setTimeout(() => (target.style.borderColor = ""), 1200);
+    }
+  });
+
+  document.getElementById("editCharBtn").addEventListener("click", openEditCharModal);
+  document.getElementById("closeEditCharModalBtn").addEventListener("click", () => { document.getElementById("editCharModal").hidden = true; });
+  document.getElementById("cancelEditCharBtn").addEventListener("click", () => { document.getElementById("editCharModal").hidden = true; });
+  document.getElementById("editCharModal").addEventListener("click", (e) => { if (e.target.id === "editCharModal") e.target.hidden = true; });
+  document.getElementById("editCharForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const c = getChar();
+    c.charName = document.getElementById("modalCharName").value.trim() || c.charName;
+    c.charClassName = document.getElementById("modalCharClassName").value.trim();
+    c.charLevel = Math.max(1, Math.min(20, parseInt(document.getElementById("modalCharLevel").value, 10) || 1));
+    c.charSpecies = document.getElementById("modalCharSpecies").value.trim();
+    c.charBackground = document.getElementById("modalCharBackground").value.trim();
+    c.charAC = Math.max(1, Math.min(35, parseInt(document.getElementById("modalCharAC").value, 10) || 12));
+    c.casterType = document.getElementById("modalCasterType").value;
+    c.charXP = document.getElementById("modalCharXP").value.trim();
+    saveState(true);
+    document.getElementById("editCharModal").hidden = true;
+    initAll();
+  });
+
+  document.getElementById("addCharBtn").addEventListener("click", () => {
+    const newC = makeDefaultCharacter("Held " + (store.characters.length + 1), "", "full");
+    store.characters.push(newC); store.activeId = newC.id; saveState(true); initAll();
+  });
+  document.getElementById("dupCharBtn").addEventListener("click", () => {
+    const copy = JSON.parse(JSON.stringify(getChar()));
+    copy.id = "char_" + Date.now();
+    copy.charName = (copy.charName || "Held") + " (Kopie)";
+    store.characters.push(copy); store.activeId = copy.id; saveState(true); initAll();
+  });
+  document.getElementById("delCharBtn").addEventListener("click", () => {
+    if (store.characters.length <= 1) return showToast("Mindestens 1 Charakter nötig");
+    const c = getChar();
+    if (!confirm(`Charakter '${c.charName}' wirklich löschen?`)) return;
+    store.characters = store.characters.filter((x) => x.id !== c.id);
+    store.activeId = store.characters[0].id; saveState(true); initAll();
+  });
+
+  ["charSpeed","charHPTemp","coinGP","coinSP","coinCP","sessionNotes"].forEach((id) => {
+    const el = document.getElementById(id);
+    el.addEventListener("input", () => { getChar()[id] = el.value; saveState(); });
+  });
   document.getElementById("charInspiration").addEventListener("change", (e) => { getChar().charInspiration = e.target.checked; saveState(); });
   ["s1","s2","s3","f1","f2","f3"].forEach((k) => {
     document.getElementById("ds" + k.toUpperCase()).addEventListener("change", (e) => { getChar().deathSaves[k] = e.target.checked; saveState(); });
   });
 
-  document.getElementById("copyLinkBtn").addEventListener("click", () => {
-    const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(getChar()))));
-    const url = location.origin + location.pathname + "#data=" + encoded;
-    navigator.clipboard.writeText(url).then(() => { document.getElementById("linkFeedback").textContent = "Link kopiert!"; }).catch(() => prompt("Kopiere diesen Link:", url));
+  document.getElementById("addSessionBtn").addEventListener("click", () => {
+    const c = getChar();
+    const sid = "sess_" + Date.now();
+    c.sessions.unshift({ id: sid, title: `Sitzung ${c.sessions.length + 1}`, date: new Date().toISOString().slice(0, 10), location: "", npcs: "", quests: "", summary: "" });
+    c.activeSessionId = sid; saveState(true); renderSessions();
+  });
+  document.getElementById("sheetAddSpellBtn").addEventListener("click", () => {
+    const c = getChar();
+    const name = document.getElementById("sheetSpellPicker").value;
+    if (name && !c.mySpells.includes(name)) { c.mySpells.push(name); saveState(true); renderSheetSpells(); }
+  });
+  document.getElementById("addFeatBtn").addEventListener("click", () => {
+    const c = getChar();
+    const n = document.getElementById("featNameInput");
+    const s = document.getElementById("featSummaryInput");
+    if (!n.value.trim()) return;
+    c.feats.push({ name: n.value.trim(), summary: s.value.trim() });
+    n.value = ""; s.value = ""; saveState(true); renderFeats();
   });
 
-  document.getElementById("exportBtn").addEventListener("click", () => {
-    const blob = new Blob([JSON.stringify(store, null, 2)], { type: "application/json" });
+  document.getElementById("closeSpellModalBtn").addEventListener("click", () => { document.getElementById("spellModal").hidden = true; });
+  document.getElementById("spellModal").addEventListener("click", (e) => { if (e.target.id === "spellModal") e.target.hidden = true; });
+
+  document.getElementById("copyLinkBtn").addEventListener("click", () => {
+    const url = location.origin + location.pathname + "#data=" + btoa(unescape(encodeURIComponent(JSON.stringify(getChar()))));
+    navigator.clipboard?.writeText(url).then(() => { document.getElementById("linkFeedback").textContent = "Link kopiert ✓"; showToast("Link kopiert"); }).catch(() => prompt("Kopiere diesen Link:", url));
+  });
+
+  const exportFile = (shareFirst) => {
+    const filename = buildBackupFilename();
+    const json = JSON.stringify(store, null, 2);
+    const file = new File([json], filename, { type: "application/json" });
+    if (shareFirst && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: filename, text: "D&D Charakter-Backup" })
+        .then(() => { recordBackupTimestamp(); document.getElementById("fileFeedback").textContent = `Geteilt: ${filename}`; })
+        .catch(() => {});
+      return;
+    }
+    const blob = new Blob([json], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "dnd-charaktere-backup.json";
+    a.download = filename;
     a.click();
-    document.getElementById("fileFeedback").textContent = "Alle Charaktere exportiert.";
-  });
+    recordBackupTimestamp();
+    document.getElementById("fileFeedback").textContent = `Gespeichert: ${filename}`;
+    showToast("Backup erstellt");
+  };
+
+  document.getElementById("shareBackupBtn").addEventListener("click", () => exportFile(true));
+  document.getElementById("exportBtn").addEventListener("click", () => exportFile(false));
 
   document.getElementById("importInput").addEventListener("change", (ev) => {
     const file = ev.target.files[0]; if (!file) return;
@@ -948,50 +917,73 @@ function bindInputs() {
     reader.onload = () => {
       try {
         const parsed = JSON.parse(reader.result);
-        if (parsed && Array.isArray(parsed.characters)) { store = parsed; }
+        if (parsed && Array.isArray(parsed.characters)) store = parsed;
         else { const obj = { ...makeDefaultCharacter("Importiert"), ...parsed, id: "char_" + Date.now() }; store.characters.unshift(obj); store.activeId = obj.id; }
-        repairStoreData(); saveState(); initAll();
+        repairStoreData(); saveState(true); initAll();
         document.getElementById("fileFeedback").textContent = "Import erfolgreich ✓";
       } catch (e) { document.getElementById("fileFeedback").textContent = "Fehler: Ungültige JSON-Datei."; }
     };
     reader.readAsText(file);
   });
 
+  document.getElementById("checkUpdateBtn").addEventListener("click", async () => {
+    const status = document.getElementById("updateStatusText");
+    if (!swRegistration) { status.textContent = "Kein Service Worker aktiv – Seite wird neu geprüft."; location.reload(); return; }
+    status.textContent = "Suche nach Updates…";
+    await swRegistration.update().catch(() => {});
+    if (swRegistration.waiting) {
+      pendingWorker = swRegistration.waiting;
+      document.getElementById("updateBanner").hidden = false;
+      status.textContent = "Update gefunden! Klicke oben auf „Jetzt neu laden“.";
+    } else {
+      status.textContent = `Du nutzt bereits den aktuellen Stand (${APP_VERSION}).`;
+      showToast("Bereits aktuell");
+    }
+  });
+
+  document.getElementById("applyUpdateBtn").addEventListener("click", () => {
+    if (pendingWorker) pendingWorker.postMessage({ type: "SKIP_WAITING" });
+    location.reload();
+  });
+
   document.getElementById("fixitRepairBtn").addEventListener("click", () => {
-    const report = repairStoreData(); saveState(); initAll();
-    document.getElementById("fixitLog").textContent = "Fixit-Reparatur:\n" + report;
+    const report = repairStoreData(); saveState(true); initAll();
+    document.getElementById("fixitLog").textContent = report;
   });
   document.getElementById("fixitCacheBtn").addEventListener("click", async () => {
     if ("caches" in window) { const keys = await caches.keys(); await Promise.all(keys.map((k) => caches.delete(k))); }
     location.reload();
   });
   document.getElementById("fixitResetAllBtn").addEventListener("click", () => {
-    if (!confirm("Wirklich ALLE Charaktere und Daten löschen?")) return;
+    if (!confirm("Wirklich ALLE Spielstände und Charaktere löschen?")) return;
     localStorage.removeItem(STORAGE_KEY);
     store = { activeId: "fixit", characters: [makeFixitCharacter()] };
-    saveState(); initAll();
-    document.getElementById("fixitLog").textContent = "Alle Daten wurden zurückgesetzt (Fixit wiederhergestellt).";
+    saveState(true); initAll();
+    document.getElementById("fixitLog").textContent = "Spielstände zurückgesetzt (Fixit aktiv).";
   });
+
+  window.addEventListener("online", updateNetworkPill);
+  window.addEventListener("offline", updateNetworkPill);
+  document.getElementById("weaponSearch").addEventListener("input", renderWeapons);
+  document.getElementById("spellSearch").addEventListener("input", renderSpells);
+  document.getElementById("onlyCastableToggle").addEventListener("change", renderSpells);
+  document.getElementById("sessionSearch").addEventListener("input", renderSessions);
+  document.getElementById("skillSearch").addEventListener("input", renderSkills);
 }
 
 function initAll() {
   const c = getChar();
-  simpleInputs.forEach((id) => { const el = document.getElementById(id); if (el) el.value = c[id] ?? ""; });
+  ["charSpeed","charHPTemp","charHP","charHPMax","coinGP","coinSP","coinCP","sessionNotes"].forEach((id) => {
+    const el = document.getElementById(id); if (el) el.value = c[id] ?? "";
+  });
   document.getElementById("charInspiration").checked = !!c.charInspiration;
   ["s1","s2","s3","f1","f2","f3"].forEach((k) => { document.getElementById("ds" + k.toUpperCase()).checked = !!c.deathSaves[k]; });
-  const roIds = ["charName","charClassName","charLevel","charSpecies","charBackground","charXP"];
-  roIds.forEach((id) => { const el = document.getElementById(id); if (el) el.readOnly = true; });
-  const ctEl = document.getElementById("casterType"); if (ctEl) ctEl.disabled = true;
-  renderCharTabs(); renderHeaderAndStats(); renderAbilities(); renderSavingThrows(); renderSkills();
+  renderVersionUI(); updateNetworkPill(); renderCharSelect(); renderHeaderAndStats();
+  renderAbilities(); renderCheckJumpDropdown(); renderSavingThrows(); renderSkills();
   renderSheetSpells(); renderFeats(); renderMyWeapons(); renderSlots(); renderSpells(); renderWeapons(); renderSessions(); renderRules();
 }
 
-document.getElementById("weaponSearch").addEventListener("input", renderWeapons);
-document.getElementById("spellSearch").addEventListener("input", renderSpells);
-document.getElementById("onlyCastableToggle").addEventListener("change", renderSpells);
-document.getElementById("sessionSearch").addEventListener("input", renderSessionsListOnly);
-document.getElementById("skillSearch").addEventListener("input", renderSkills);
-
+initServiceWorker();
 loadState();
 initAll();
 bindInputs();
