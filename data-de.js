@@ -32,6 +32,15 @@ const SKILLS_DE = [
 
 const RULES_DE = [
   {
+    id: "rasten",
+    title: "Kurze & Lange Rast",
+    dice: "Trefferwürfel",
+    summary: "Rasten heilen dich. Kurze Rast: 1 Stunde. Lange Rast: mindestens 8 Stunden.",
+    step: "Kurze Rast: Wirf beliebig viele übrige Trefferwürfel, addiere je Würfel deinen KON-Modifikator und heile so viele TP. Lange Rast: Du erhältst alle TP und alle Trefferwürfel zurück, dazu deine Zauberplätze.",
+    example: "Magier mit KON +2 würfelt bei der Kurzen Rast eine 4 auf dem W6: Er heilt 6 TP. Tippe beim Trefferwürfel auf '-' und gib die 4 ein: Die App rechnet KON dazu.",
+    tip: "Für beide Rasten brauchst du mindestens 1 TP. Nach einer Langen Rast musst du 16 Stunden bis zur nächsten warten."
+  },
+  {
     id: "rettungswurf",
     title: "Rettungswurf",
     dice: "1x W20",

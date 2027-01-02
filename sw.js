@@ -1,13 +1,16 @@
-const APP_VERSION = "v4.1.2";
+const APP_VERSION = "v1.0.0";
 const CACHE_NAME = "dnd5e-2024-bogen-" + APP_VERSION;
 const ASSETS = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
+  "./hilfen.js",
   "./data-de.js",
   "./manifest.json",
-  "./icon.svg"
+  "./icon.svg",
+  "./icon-192.png",
+  "./icon-512.png"
 ];
 
 self.addEventListener("install", (event) => {

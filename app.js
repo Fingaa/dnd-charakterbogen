@@ -1,4 +1,4 @@
-const APP_VERSION = "v4.1.2";
+const APP_VERSION = "v1.0.0";
 const STORAGE_KEY = "dnd5e_2024_multi_v4";
 const LAST_BACKUP_KEY = "dnd5e_2024_last_backup";
 
@@ -7,6 +7,36 @@ let swRegistration = null;
 let showManualOverrides = false;
 let savesCollapsed = false;
 let skillsCollapsed = false;
+let combatCheatCollapsed = true;
+let showSpellHigherTip = false;
+
+const SKILL_EN_ALIASES = {
+  acrobatics: "akrobatik",
+  animalHandling: "tierpflege umgang mit tieren",
+  arcana: "arkane kunde",
+  athletics: "athletik",
+  deception: "täuschen",
+  history: "geschichte",
+  insight: "motiv erkennen",
+  intimidation: "einschüchtern",
+  investigation: "nachforschung",
+  medicine: "heilkunde",
+  nature: "naturkunde",
+  perception: "wahrnehmung",
+  performance: "auftreten",
+  persuasion: "überzeugen",
+  religion: "religion",
+  sleightOfHand: "fingerfertigkeit",
+  stealth: "heimlichkeit",
+  survival: "überlebenskunst"
+};
+
+const ARMOR_OVERVIEW_DE = [
+  { type: "Leichte Rüstung", formula: "Basis + GES", strReq: "–", stealth: "Kein Nachteil", donDoff: "1 Min. / 1 Min." },
+  { type: "Mittlere Rüstung", formula: "Basis + GES (max. +2)", strReq: "–", stealth: "Teils Nachteil", donDoff: "5 Min. / 1 Min." },
+  { type: "Schwere Rüstung", formula: "Festwert (kein GES)", strReq: "13–15 STÄ", stealth: "Oft Nachteil", donDoff: "10 Min. / 5 Min." },
+  { type: "Schild", formula: "+2 RK", strReq: "–", stealth: "Kein Nachteil", donDoff: "1 Aktion" }
+];
 
 function showToast(msg) {
   const el = document.getElementById("toast");
@@ -15,6 +45,68 @@ function showToast(msg) {
   el.classList.add("visible");
   clearTimeout(showToast._t);
   showToast._t = setTimeout(() => el.classList.remove("visible"), 1800);
+}
+
+function explainComponents(compStr) {
+  const raw = String(compStr || "").toUpperCase();
+  const parts = [];
+  if (raw.includes("V")) parts.push("V = Verbal (gesprochene Worte)");
+  if (raw.includes("G")) parts.push("G = Gestik (freie Handbewegung)");
+  if (raw.includes("M")) parts.push("M = Material (Fokus/Komponentenbeutel, ggf. Kosten)");
+  return parts.join(" • ");
+}
+
+// --- 5e (2024) Kampf- & Zauber-Helfer ---
+function inferSpellAbility(charObj) {
+  if (charObj?.spellAbility && ["str", "dex", "con", "int", "wis", "cha"].includes(charObj.spellAbility)) {
+    return charObj.spellAbility;
+  }
+  const cls = (charObj?.charClassName || "").toLowerCase();
+  if (cls.includes("kleriker") || cls.includes("druide") || cls.includes("waldläufer") || cls.includes("mönch")) return "wis";
+  if (cls.includes("barde") || cls.includes("paladin") || cls.includes("hexenmeister") || cls.includes("zauberer")) return "cha";
+  if (charObj?.casterType === "warlock") return "cha";
+  if (charObj?.casterType === "half") return "wis";
+  return "int";
+}
+
+function inferHitDieSize(charObj) {
+  const cls = (charObj?.charClassName || "").toLowerCase();
+  if (cls.includes("barbar")) return 12;
+  if (cls.includes("kämpfer") || cls.includes("paladin") || cls.includes("waldläufer")) return 10;
+  if (cls.includes("zauberer") || cls.includes("magier")) return 6;
+  return 8;
+}
+
+function parseDamageDice(damageStr) {
+  const m = String(damageStr || "").match(/(\d+\s*W\s*\d+)/i);
+  return m ? m[1].replace(/\s+/g, "").toUpperCase() : (damageStr || "1W6");
+}
+
+function isFinesseWeapon(weapon) {
+  return /finesse|raffinesse/i.test(`${weapon?.properties || ""} ${weapon?.mastery || ""}`);
+}
+
+function ensureCombatFields(charObj, base) {
+  charObj.spellAbility = inferSpellAbility(charObj);
+  charObj.spellDcOverride = (charObj.spellDcOverride === "" || charObj.spellDcOverride === null || charObj.spellDcOverride === undefined)
+    ? null : parseInt(charObj.spellDcOverride, 10);
+  charObj.spellAtkOverride = (charObj.spellAtkOverride === "" || charObj.spellAtkOverride === null || charObj.spellAtkOverride === undefined)
+    ? null : parseInt(charObj.spellAtkOverride, 10);
+  charObj.concentration = {
+    active: !!charObj.concentration?.active,
+    spell: String(charObj.concentration?.spell || "")
+  };
+  const lvl = Math.max(1, Math.min(20, parseInt(charObj.charLevel, 10) || 1));
+  const die = parseInt(charObj.hitDiceDie, 10) || inferHitDieSize(charObj);
+  charObj.hitDiceDie = die;
+  charObj.hitDiceMax = Math.max(1, parseInt(charObj.hitDiceMax, 10) || lvl);
+  charObj.hitDiceRemaining = Math.max(0, Math.min(
+    charObj.hitDiceMax,
+    charObj.hitDiceRemaining === undefined ? charObj.hitDiceMax : (parseInt(charObj.hitDiceRemaining, 10) || 0)
+  ));
+  charObj.charHPTemp = Math.max(0, parseInt(charObj.charHPTemp, 10) || 0);
+  charObj.weaponMeta = (charObj.weaponMeta && typeof charObj.weaponMeta === "object") ? charObj.weaponMeta : {};
+  if (base && !charObj.charSpeed) charObj.charSpeed = base.charSpeed;
 }
 
 function makeFixitCharacter() {
@@ -26,22 +118,28 @@ function makeFixitCharacter() {
     charSpecies: "Felsengnom",
     charBackground: "Akoluth",
     casterType: "full",
+    spellAbility: "int",
     charXP: "Chaotisch Gut",
     charAC: 12,
-    charSpeed: "7,5 m",
+    charSpeed: "9 m",
     charHP: 18,
     charHPMax: 18,
     charHPTemp: 0,
+    hitDiceDie: 6,
+    hitDiceMax: 3,
+    hitDiceRemaining: 3,
+    concentration: { active: false, spell: "" },
     charInspiration: false,
     abilities: { str: 10, dex: 14, con: 14, int: 8, wis: 12, cha: 17 },
     savingThrows: { str: false, dex: false, con: false, int: true, wis: true, cha: false },
     skills: { arcana: 1, persuasion: 1 },
     deathSaves: { s1: false, s2: false, s3: false, f1: false, f2: false, f3: false },
     myWeapons: ["Dolch", "Kampfstab"],
+    weaponMeta: {},
     mySpells: ["Magisches Geschoss", "Brennende Hände", "Nebelschritt", "Unsichtbarkeit"],
     feats: [
       { name: "Dunkelsicht", summary: "Siehst im Dunkeln bis 18 m als Graustufen." },
-      { name: "Gnomenschläue", summary: "Vorteil bei INT-, WIS- und CHA-Rettungswürfen gegen Magie." },
+      { name: "Gnomenschläue", summary: "Vorteil bei INT-, WEI- und CHA-Rettungswürfen." },
       { name: "Tüftler (Felsengnom)", summary: "Kannst winzige Uhrwerk-Geräte bauen." }
     ],
     coinGP: 20, coinSP: 0, coinCP: 0,
@@ -73,18 +171,24 @@ function makeDefaultCharacter(name = "Held 1", className = "Waldläufer", caster
     charSpecies: "",
     charBackground: "",
     casterType,
+    spellAbility: casterType === "warlock" ? "cha" : (casterType === "half" ? "wis" : "int"),
     charXP: "",
     charAC: 12,
     charSpeed: "9 m",
     charHP: 12,
     charHPMax: 12,
     charHPTemp: 0,
+    hitDiceDie: inferHitDieSize({ charClassName: className }),
+    hitDiceMax: 1,
+    hitDiceRemaining: 1,
+    concentration: { active: false, spell: "" },
     charInspiration: false,
     abilities: { str: 12, dex: 16, con: 14, int: 10, wis: 14, cha: 10 },
     savingThrows: { str: true, dex: true, con: false, int: false, wis: false, cha: false },
     skills: { perception: 1, stealth: 1 },
     deathSaves: { s1: false, s2: false, s3: false, f1: false, f2: false, f3: false },
     myWeapons: ["Langbogen", "Kurzschwert"],
+    weaponMeta: {},
     mySpells: ["Magisches Geschoss", "Heilendes Wort"],
     feats: [
       { name: "Waffenmeisterschaft (2024)", summary: "Besondere Taktiken für deine ausgerüsteten Waffen." },
@@ -144,6 +248,7 @@ function repairStoreData() {
     const merged = { ...base, ...c };
     merged.charHPMax = Math.max(1, parseInt(merged.charHPMax, 10) || base.charHPMax);
     merged.charHP = Math.max(0, Math.min(merged.charHPMax, parseInt(merged.charHP, 10) || 0));
+    merged.charHPTemp = Math.max(0, parseInt(merged.charHPTemp, 10) || 0);
     merged.charSpeed = String(merged.charSpeed ?? base.charSpeed).trim() || base.charSpeed;
     merged.abilities = { ...base.abilities, ...(c.abilities || {}) };
     merged.savingThrows = { ...base.savingThrows, ...(c.savingThrows || {}) };
@@ -154,6 +259,7 @@ function repairStoreData() {
     merged.feats = Array.isArray(c.feats) ? c.feats : [];
     merged.savingThrowOverrides = (c.savingThrowOverrides && typeof c.savingThrowOverrides === "object") ? c.savingThrowOverrides : {};
     merged.skillOverrides = (c.skillOverrides && typeof c.skillOverrides === "object") ? c.skillOverrides : {};
+    ensureCombatFields(merged, base);
     if (!Array.isArray(c.usedSlots) || c.usedSlots.length !== 9) {
       merged.usedSlots = [0,0,0,0,0,0,0,0,0];
       log.push(`• Zauberplätze bei '${merged.charName}' repariert.`);
@@ -224,6 +330,8 @@ function renderVersionUI() {
     const el = document.getElementById(id);
     if (el) el.textContent = APP_VERSION;
   });
+  const ust = document.getElementById("updateStatusText");
+  if (ust) ust.textContent = `Aktive Version: ${APP_VERSION}`;
   const ft = document.getElementById("footerVersionText");
   if (ft) ft.textContent = `D&D 5e (2024) Charakterbogen ${APP_VERSION} • Fan-Projekt • Lokaler Speicher`;
   const last = localStorage.getItem(LAST_BACKUP_KEY);
@@ -239,33 +347,115 @@ function renderCharSelect() {
   ).join("");
 }
 
+function renderArmorOverview() {
+  const tbody = document.getElementById("armorTableBody");
+  if (!tbody) return;
+  tbody.innerHTML = ARMOR_OVERVIEW_DE.map((a) => `
+    <tr>
+      <td style="padding:0.4rem;"><strong>${esc(a.type)}</strong></td>
+      <td style="padding:0.4rem;">${esc(a.formula)}</td>
+      <td style="padding:0.4rem;">${esc(a.strReq)}</td>
+      <td style="padding:0.4rem;">${esc(a.stealth)}</td>
+      <td style="padding:0.4rem;">${esc(a.donDoff)}</td>
+    </tr>
+  `).join("");
+}
+
+function noteDamage(c, dmg) {
+  if (c.concentration?.active) c.pendingDmg = (c.pendingDmg || 0) + dmg;
+}
+
+// Hinweise bei 0 TP und bei Schaden während Konzentration
+function renderHpHelp(c) {
+  const box = document.getElementById("hpHelp");
+  const hp = parseInt(c.charHP, 10) || 0;
+  const ds = c.deathSaves;
+  let changed = false;
+  if (hp > 0 && Object.values(ds).some(Boolean)) {
+    Object.keys(ds).forEach((k) => { ds[k] = false; });
+    changed = true;
+  }
+  if (c.concentration?.active && hp <= 0) { c.concentration = { active: false, spell: "" }; changed = true; }
+  if (!c.concentration?.active && c.pendingDmg) { c.pendingDmg = 0; changed = true; }
+  Object.keys(ds).forEach((k) => { const el = document.getElementById("ds" + k.toUpperCase()); if (el) el.checked = !!ds[k]; });
+  if (changed) saveState();
+  if (!box) return;
+  let html = "";
+  if (hp <= 0) {
+    const ok = [ds.s1, ds.s2, ds.s3].filter(Boolean).length;
+    const bad = [ds.f1, ds.f2, ds.f3].filter(Boolean).length;
+    if (bad >= 3) html = "<strong>3 Fehlschläge: Dein Charakter ist gestorben.</strong>";
+    else if (ok >= 3) html = "<strong>Stabil.</strong> Du bleibst bei 0 TP bewusstlos, würfelst aber nicht mehr. Neuer Schaden beendet das.";
+    else html = `<strong>0 TP: Du bist bewusstlos.</strong> Wirf zu Beginn deines Zuges 1W20 ohne Bonus: ab 10 Erfolg, darunter Fehlschlag. Eine 1 zählt doppelt, bei einer 20 hast du 1 TP. Schaden = 1 Fehlschlag (kritisch: 2). Stand: ${ok}/3 Erfolge, ${bad}/3 Fehlschläge. <button type="button" class="btn-mini" data-help="saves">Zu den Kästchen</button>`;
+  } else if (c.pendingDmg) {
+    const sg = Math.min(30, Math.max(10, Math.floor(c.pendingDmg / 2)));
+    html = `<strong>Konzentration prüfen:</strong> ${c.pendingDmg} Schaden, KON-Rettungswurf gegen <strong>SG ${sg}</strong>. Tippe erst, wenn der ganze Treffer abgezogen ist. <button type="button" class="btn-mini" data-help="keep">Geschafft</button> <button type="button" class="btn-mini" data-help="lose">Misslungen</button>`;
+  }
+  box.innerHTML = html;
+  box.hidden = !html;
+}
+
 function renderHeaderAndStats() {
   const c = getChar();
+  renderHpHelp(c);
   const lvl = Math.max(1, Math.min(20, parseInt(c.charLevel, 10) || 1));
   const pb = profBonus(lvl);
   const init = mod(c.abilities.dex);
   const hp = parseInt(c.charHP, 10) || 0;
   const hpMax = Math.max(1, parseInt(c.charHPMax, 10) || 1);
+  const hpTemp = Math.max(0, parseInt(c.charHPTemp, 10) || 0);
   const pct = Math.max(0, Math.min(100, (hp / hpMax) * 100));
   const percRank = c.skills?.perception || 0;
   const passivePerc = 10 + mod(c.abilities.wis) + percRank * pb;
 
-  document.getElementById("heroAvatar").textContent = initials(c.charName);
-  document.getElementById("heroMetaLine").textContent =
-    [c.charSpecies, `${c.charClassName || "Held"} Stufe ${lvl}`, c.charBackground].filter(Boolean).join(" • ");
-  document.getElementById("heroHpMaxLabel").textContent = `Max: ${hpMax}`;
-  document.getElementById("heroHpDisplay").textContent = `${hp} / ${hpMax}`;
-  document.getElementById("heroHpBar").style.width = `${pct}%`;
-  document.getElementById("heroAC").textContent = `🛡️ ${c.charAC ?? 12}`;
-  document.getElementById("computedInit").textContent = fmtMod(init);
-  document.getElementById("computedProf").textContent = fmtMod(pb);
-  document.getElementById("heroPassivePerc").textContent = String(passivePerc);
-  document.getElementById("headerCharBadge").textContent = `${c.charName || "Charakter"} • St. ${lvl} • ÜB ${fmtMod(pb)}`;
+  const setText = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+  setText("heroAvatar", initials(c.charName));
+  setText("heroMetaLine", [c.charSpecies, `${c.charClassName || "Held"} Stufe ${lvl}`, c.charBackground].filter(Boolean).join(" • "));
+  setText("heroHpMaxLabel", `Max: ${hpMax}`);
+  setText("heroHpDisplay", `${hp} / ${hpMax}`);
+  setText("heroHpTemp", hpTemp > 0 ? `+${hpTemp}` : "0");
+  setText("heroSpeed", c.charSpeed || "9 m");
+  const bar = document.getElementById("heroHpBar");
+  if (bar) bar.style.width = `${pct}%`;
+  setText("heroAC", `🛡️ ${c.charAC ?? 12}`);
+  setText("computedInit", fmtMod(init));
+  setText("computedProf", fmtMod(pb));
+  setText("heroPassivePerc", String(passivePerc));
+  setText("headerCharBadge", `${c.charName || "Charakter"} • St. ${lvl} • ÜB ${fmtMod(pb)}`);
+}
+
+function renderSpellAndCombatMeta() {
+  const c = getChar();
+  const lvl = Math.max(1, Math.min(20, parseInt(c.charLevel, 10) || 1));
+  const pb = profBonus(lvl);
+  const spellAb = inferSpellAbility(c);
+  const abMod = mod(c.abilities?.[spellAb] ?? 10);
+
+  const dc = Number.isFinite(c.spellDcOverride) ? c.spellDcOverride : (8 + pb + abMod);
+  const atk = Number.isFinite(c.spellAtkOverride) ? c.spellAtkOverride : (pb + abMod);
+
+  const sel = document.getElementById("spellAbilitySelect");
+  if (sel) sel.value = spellAb;
+  const dcEl = document.getElementById("spellSaveDCVal");
+  if (dcEl) dcEl.textContent = String(dc);
+  const atkEl = document.getElementById("spellAttackVal");
+  if (atkEl) atkEl.textContent = fmtMod(atk);
+
+  const hdEl = document.getElementById("hitDiceVal");
+  if (hdEl) hdEl.textContent = `${c.hitDiceRemaining}/${c.hitDiceMax} W${c.hitDiceDie}`;
+
+  const concChk = document.getElementById("concentrationActive");
+  const concInp = document.getElementById("concentrationSpell");
+  const concHint = document.getElementById("concentrationHint");
+  if (concChk) concChk.checked = !!c.concentration?.active;
+  if (concInp) concInp.value = c.concentration?.spell || "";
+  if (concHint) concHint.hidden = !c.concentration?.active;
 }
 
 function renderAbilities() {
   const c = getChar();
   const container = document.getElementById("abilityCards");
+  if (!container) return;
   container.innerHTML = "";
   ABILITIES_DE.forEach((ab) => {
     const val = c.abilities[ab.key] ?? 10;
@@ -278,8 +468,14 @@ function renderAbilities() {
     `;
     card.querySelector("input").addEventListener("input", (e) => {
       c.abilities[ab.key] = parseInt(e.target.value, 10) || 10;
-      document.getElementById("mod-" + ab.key).textContent = fmtMod(mod(c.abilities[ab.key]));
-      saveState(); renderHeaderAndStats(); renderSavingThrows(); renderSkills();
+      const modEl = document.getElementById("mod-" + ab.key);
+      if (modEl) modEl.textContent = fmtMod(mod(c.abilities[ab.key]));
+      saveState();
+      renderHeaderAndStats();
+      renderSpellAndCombatMeta();
+      renderSavingThrows();
+      renderSkills();
+      renderMyWeapons();
     });
     container.appendChild(card);
   });
@@ -305,6 +501,7 @@ function renderSavingThrows() {
   const c = getChar();
   const pb = profBonus(c.charLevel);
   const el = document.getElementById("savingThrowsList");
+  if (!el) return;
   el.innerHTML = "";
   c.savingThrowOverrides = c.savingThrowOverrides || {};
 
@@ -316,6 +513,8 @@ function renderSavingThrows() {
 
     const row = document.createElement("div");
     row.className = "check-row";
+    row.tabIndex = 0;
+    row.setAttribute("role", "button");
     row.dataset.checkKey = `save:${ab.key}`;
     row.innerHTML = `
       <div class="check-left">
@@ -358,13 +557,15 @@ function renderSkills() {
   const q = (document.getElementById("skillSearch")?.value || "").toLowerCase().trim();
   const el = document.getElementById("skillsList");
   const banner = document.getElementById("skillLookupBanner");
+  if (!el) return;
   el.innerHTML = "";
   c.skillOverrides = c.skillOverrides || {};
 
   const matches = SKILLS_DE.filter((sk) => {
     if (!q) return true;
     const abObj = ABILITIES_DE.find((a) => a.key === sk.ability);
-    return (sk.name + " " + abObj.name + " " + abObj.short).toLowerCase().includes(q);
+    const enAlias = SKILL_EN_ALIASES[sk.key] || "";
+    return (sk.name + " " + enAlias + " " + abObj.name + " " + abObj.short).toLowerCase().includes(q);
   });
 
   if (banner) {
@@ -396,6 +597,8 @@ function renderSkills() {
 
     const row = document.createElement("div");
     row.className = "check-row";
+    row.tabIndex = 0;
+    row.setAttribute("role", "button");
     row.dataset.checkKey = `skill:${sk.key}`;
     row.innerHTML = `
       <div class="check-left">
@@ -435,20 +638,84 @@ function renderSkills() {
 function openSpellModal(spellName) {
   const s = getAllSpells().find((x) => x.name === spellName);
   if (!s) return;
+
+  const c = getChar();
+  const lvl = Math.max(1, Math.min(20, parseInt(c.charLevel, 10) || 1));
+  const pb = profBonus(lvl);
+  const spellAb = inferSpellAbility(c);
+  const abMod = mod(c.abilities?.[spellAb] ?? 10);
+  const dc = Number.isFinite(c.spellDcOverride) ? c.spellDcOverride : (8 + pb + abMod);
+  const atk = Number.isFinite(c.spellAtkOverride) ? c.spellAtkOverride : (pb + abMod);
+
+  const fullText = `${s.desc || ""} ${s.short || ""}`.toLowerCase();
+  const needsAttack = /angriff|trefferwurf|strahl|geschoss/.test(fullText);
+  const needsSave = /rettungswurf|sg\b|ausweichen|hält stand/.test(fullText);
+  const needsConc = /konzentration/.test(fullText);
+
+  const checks = [];
+  if (needsAttack) checks.push(`Angriffswurf: W20 ${fmtMod(atk)}`);
+  if (needsSave) checks.push(`Ziel würfelt Rettungswurf gegen SG ${dc}`);
+  if (checks.length === 0) checks.push("Meist kein Wurf nötig – Effekt tritt direkt ein");
+  if (needsConc) checks.push("Konzentration halten (bei Schaden KON-Rettungswurf)");
+
+  const slotHint = s.level === 0
+    ? "Zaubertrick (kein Zauberplatz nötig)"
+    : (c.casterType === "warlock"
+      ? "Paktmagie (Hexenmeister): Skaliert mit deinem Paktplatz-Grad bei Kurzer Rast."
+      : "Normale Zauberplätze (Lange Rast).");
+
   document.getElementById("modalSpellTitle").textContent = s.name;
-  document.getElementById("modalSpellMeta").textContent = (s.level === 0 ? "Zaubertrick" : "Grad " + s.level) + " • " + s.school;
-  document.getElementById("modalSpellDice").textContent = s.dice;
-  document.getElementById("modalSpellTiming").textContent = `Zeit: ${s.cast} • Reichweite: ${s.range}`;
-  document.getElementById("modalSpellDesc").textContent = s.desc;
+  document.getElementById("modalSpellMeta").textContent =
+    (s.level === 0 ? "Zaubertrick" : "Grad " + s.level) +
+    " • " + (s.school || "Magie") +
+    " • " + slotHint;
+
+  const compEl = document.getElementById("modalSpellComponentsHint");
+  if (compEl) {
+    const exp = explainComponents(s.components);
+    compEl.textContent = s.components ? `Komponenten (${s.components}): ${exp}` : "";
+    compEl.hidden = !exp;
+  }
+
+  document.getElementById("modalSpellDice").textContent = s.dice || "Effekt";
+  document.getElementById("modalSpellTiming").textContent =
+    `Zeit: ${s.cast || "–"} • Reichweite: ${s.range || "–"} • Dauer: ${s.duration || "–"}`;
+
+  const quickEl = document.getElementById("modalSpellQuickCheck");
+  if (quickEl) quickEl.textContent = checks.join(" • ");
+
+  document.getElementById("modalSpellDesc").textContent = s.desc || s.short || "Keine Beschreibung hinterlegt.";
+
+  const higherEl = document.getElementById("modalSpellHigher");
+  const higherBox = document.getElementById("modalSpellHigherBox");
+  const higherBtn = document.getElementById("toggleSpellHigherBtn");
+  if (higherEl) {
+    higherEl.textContent =
+      s.higher ||
+      (s.level === 0
+        ? "Zaubertricks skalieren mit deiner Charakterstufe (z. B. Stufe 5, 11, 17) – verbrauchen keinen Zauberplatz."
+        : "Wenn du einen höheren Zauberplatz nutzt, frag die Spielleitung nach Zusatzwürfeln oder mehr Zielen.");
+  }
+  if (higherBox) higherBox.hidden = !showSpellHigherTip;
+  if (higherBtn) {
+    higherBtn.setAttribute("aria-expanded", String(showSpellHigherTip));
+    higherBtn.textContent = showSpellHigherTip
+      ? "⬆️ Höherer Zauberplatz / Tipp ausblenden"
+      : "⬆️ Höherer Zauberplatz / Tipp anzeigen";
+  }
+
   document.getElementById("spellModal").hidden = false;
 }
 
 function renderSheetSpells() {
   const c = getChar();
   const picker = document.getElementById("sheetSpellPicker");
-  picker.innerHTML = getAllSpells().map((s) => `<option value="${esc(s.name)}">${esc(s.name)} (${s.level === 0 ? "Trick" : "Grad " + s.level})</option>`).join("");
+  if (picker) {
+    picker.innerHTML = getAllSpells().map((s) => `<option value="${esc(s.name)}">${esc(s.name)} (${s.level === 0 ? "Trick" : "Grad " + s.level})</option>`).join("");
+  }
   const maxArr = getMaxSlotsFor(c.casterType, c.charLevel);
   const list = document.getElementById("sheetSpellsList");
+  if (!list) return;
   list.innerHTML = "";
   if (!c.mySpells || c.mySpells.length === 0) {
     list.innerHTML = `<p class="hint">Noch keine Zauber ausgewählt.</p>`;
@@ -502,6 +769,7 @@ function renderSheetSpells() {
 function renderFeats() {
   const c = getChar();
   const el = document.getElementById("featsList");
+  if (!el) return;
   el.innerHTML = "";
   (c.feats || []).forEach((f, idx) => {
     const row = document.createElement("div");
@@ -515,14 +783,62 @@ function renderFeats() {
 function renderMyWeapons() {
   const c = getChar();
   const el = document.getElementById("myWeaponsList");
+  if (!el) return;
+  const pb = profBonus(c.charLevel);
   el.innerHTML = "";
+  c.weaponMeta = c.weaponMeta || {};
+
   (c.myWeapons || []).forEach((wName, idx) => {
     const w = WEAPONS_DE.find((x) => x.name === wName);
     if (!w) return;
+    const finesse = isFinesseWeapon(w);
+    const meta = c.weaponMeta[wName] || {
+      proficient: true,
+      ability: finesse ? (mod(c.abilities.dex) >= mod(c.abilities.str) ? "dex" : "str") : "str",
+      bonus: 0
+    };
+    const abMod = mod(c.abilities?.[meta.ability] ?? 10);
+    const bonus = parseInt(meta.bonus, 10) || 0;
+    const atkMod = abMod + (meta.proficient ? pb : 0) + bonus;
+    const dmgMod = abMod + bonus;
+    const dice = parseDamageDice(w.damage);
+
     const item = document.createElement("div");
     item.className = "my-weapon-item";
-    item.innerHTML = `<div><strong>${esc(w.name)}</strong> • ${esc(w.damage)}<div class="my-weapon-meta">Meisterschaft: ${esc(w.mastery)} • ${esc(w.properties)}</div></div><button type="button" class="btn-danger">✕</button>`;
-    item.querySelector("button").addEventListener("click", () => { c.myWeapons.splice(idx, 1); saveState(true); renderMyWeapons(); });
+    item.innerHTML = `
+      <div style="flex:1;min-width:0;">
+        <strong>${esc(w.name)}</strong> • Angriff <strong>${fmtMod(atkMod)}</strong> • Schaden <strong>${esc(dice)} ${fmtMod(dmgMod)}</strong>
+        <div class="my-weapon-meta">Meisterschaft: ${esc(w.mastery)} • ${esc(w.properties)}</div>
+        <div class="cast-row mt-05" style="gap:0.4rem;flex-wrap:wrap;">
+          <label class="toggle-label"><input type="checkbox" class="w-prof" ${meta.proficient ? "checked" : ""} /> Geübt</label>
+          <select class="w-ab" aria-label="Attribut für ${esc(w.name)}">
+            <option value="str" ${meta.ability === "str" ? "selected" : ""}>STR</option>
+            <option value="dex" ${meta.ability === "dex" ? "selected" : ""}>DEX</option>
+          </select>
+          <input type="number" class="w-bonus" value="${bonus}" title="Magischer Bonus" style="width:4.5rem;max-width:100%;" />
+        </div>
+      </div>
+      <button type="button" class="btn-danger">✕</button>
+    `;
+
+    const saveMeta = () => {
+      c.weaponMeta[wName] = {
+        proficient: item.querySelector(".w-prof").checked,
+        ability: item.querySelector(".w-ab").value,
+        bonus: parseInt(item.querySelector(".w-bonus").value, 10) || 0
+      };
+      saveState();
+      renderMyWeapons();
+    };
+
+    item.querySelector(".w-prof").addEventListener("change", saveMeta);
+    item.querySelector(".w-ab").addEventListener("change", saveMeta);
+    item.querySelector(".w-bonus").addEventListener("change", saveMeta);
+    item.querySelector(".btn-danger").addEventListener("click", () => {
+      c.myWeapons.splice(idx, 1);
+      saveState(true);
+      renderMyWeapons();
+    });
     el.appendChild(item);
   });
 }
@@ -538,6 +854,7 @@ function renderSlots() {
   const c = getChar();
   const container = document.getElementById("slotsContainer");
   const preview = document.getElementById("sheetSlotsPreview");
+  if (!container || !preview) return;
   container.innerHTML = ""; preview.innerHTML = "";
   const maxArr = getMaxSlotsFor(c.casterType, c.charLevel);
   if (c.casterType === "none") {
@@ -564,11 +881,12 @@ function renderSlots() {
 
 function renderSpells() {
   const c = getChar();
-  const q = (document.getElementById("spellSearch").value || "").toLowerCase().trim();
-  const onlyCastable = document.getElementById("onlyCastableToggle").checked;
+  const q = (document.getElementById("spellSearch")?.value || "").toLowerCase().trim();
+  const onlyCastable = !!document.getElementById("onlyCastableToggle")?.checked;
   const highestAllowed = getHighestSpellLevel();
   const list = document.getElementById("spellList");
   const countHint = document.getElementById("spellCountHint");
+  if (!list) return;
   list.innerHTML = "";
   const all = getAllSpells();
   const filtered = all.filter((s) => {
@@ -600,8 +918,9 @@ function renderSpells() {
 
 function renderWeapons() {
   const c = getChar();
-  const q = (document.getElementById("weaponSearch").value || "").toLowerCase();
+  const q = (document.getElementById("weaponSearch")?.value || "").toLowerCase();
   const list = document.getElementById("weaponList");
+  if (!list) return;
   list.innerHTML = "";
   WEAPONS_DE.filter((w) => (w.name + " " + w.category + " " + w.damage + " " + w.mastery + " " + w.properties).toLowerCase().includes(q)).forEach((w) => {
     const el = document.createElement("article");
@@ -667,6 +986,7 @@ function renderSessions() {
 function renderRules() {
   const c = getChar();
   const buttonsEl = document.getElementById("termButtons");
+  if (!buttonsEl) return;
   buttonsEl.innerHTML = "";
   RULES_DE.forEach((item) => {
     const btn = document.createElement("button");
@@ -698,6 +1018,8 @@ function openEditCharModal() {
   document.getElementById("modalCharSpecies").value = c.charSpecies || "";
   document.getElementById("modalCharBackground").value = c.charBackground || "";
   document.getElementById("modalCharHPMax").value = c.charHPMax ?? 18;
+  const tempInp = document.getElementById("modalCharHPTemp");
+  if (tempInp) tempInp.value = c.charHPTemp ?? 0;
   document.getElementById("modalCharSpeed").value = c.charSpeed || "9 m";
   document.getElementById("modalCharAC").value = c.charAC ?? 12;
   document.getElementById("modalCasterType").value = c.casterType || "full";
@@ -725,17 +1047,20 @@ function performShortRest() {
     saveState(true); renderSlots(); renderSpells(); renderSheetSpells();
     showToast("Kurze Rast: Paktmagie aufgefüllt");
   } else {
-    showToast("Kurze Rast notiert");
+    showToast("Kurze Rast notiert (Trefferwürfel oben nutzen)");
   }
 }
 
 function performLongRest() {
   const c = getChar();
+  if ((parseInt(c.charHP, 10) || 0) <= 0) return showToast("Rasten geht erst ab 1 TP");
   c.usedSlots = [0,0,0,0,0,0,0,0,0];
   c.charHP = c.charHPMax;
   c.charHPTemp = 0;
+  c.hitDiceRemaining = c.hitDiceMax;
+  c.concentration = { active: false, spell: "" };
   saveState(true); initAll();
-  showToast("Lange Rast: TP & Zauberplätze voll");
+  showToast("Lange Rast: TP, Zauberplätze & alle Trefferwürfel voll");
 }
 
 function showSyncUpdateBox(msg = "Neue App-Version bereit.") {
@@ -776,18 +1101,95 @@ function bindInputs() {
   inputsBound = true;
 
   document.querySelectorAll(".tab-btn").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
-  document.getElementById("gotoWeaponsBtn").addEventListener("click", () => switchTab("weapons"));
-  document.getElementById("heroCharSelect").addEventListener("change", (e) => { store.activeId = e.target.value; saveState(); initAll(); });
+  document.getElementById("gotoWeaponsBtn")?.addEventListener("click", () => switchTab("weapons"));
+  document.getElementById("heroCharSelect")?.addEventListener("change", (e) => { store.activeId = e.target.value; saveState(); initAll(); });
+
+  document.getElementById("spellAbilitySelect")?.addEventListener("change", (e) => {
+    getChar().spellAbility = e.target.value;
+    saveState();
+    renderSpellAndCombatMeta();
+  });
+
+  document.getElementById("hitDiceSpendBtn")?.addEventListener("click", () => {
+    const c = getChar();
+    if (c.hitDiceRemaining <= 0) return showToast("Keine Trefferwürfel mehr übrig");
+    if ((parseInt(c.charHP, 10) || 0) <= 0) return showToast("Rasten geht erst ab 1 TP");
+    const die = c.hitDiceDie;
+    const kon = mod(c.abilities.con);
+    const input = prompt(`Wirf 1W${die} und gib das Würfelergebnis ein (ohne KON, ${fmtMod(kon)} rechnet die App dazu):`);
+    if (input === null) return;
+    const roll = Number(input.trim());
+    if (!Number.isInteger(roll) || roll < 1 || roll > die) return showToast(`Bitte eine Zahl von 1 bis ${die} eingeben`);
+    const heal = Math.max(1, roll + kon);
+    const before = parseInt(c.charHP, 10) || 0;
+    c.charHP = Math.min(parseInt(c.charHPMax, 10) || 1, before + heal);
+    c.hitDiceRemaining -= 1;
+    saveState();
+    renderHeaderAndStats();
+    renderSpellAndCombatMeta();
+    showToast(`+${c.charHP - before} TP geheilt`);
+  });
+
+  document.getElementById("hitDiceRefundBtn")?.addEventListener("click", () => {
+    const c = getChar();
+    if (c.hitDiceRemaining >= c.hitDiceMax) return;
+    c.hitDiceRemaining += 1;
+    saveState();
+    renderSpellAndCombatMeta();
+  });
+
+  document.getElementById("concentrationActive")?.addEventListener("change", (e) => {
+    const c = getChar();
+    c.concentration = c.concentration || { active: false, spell: "" };
+    c.concentration.active = e.target.checked;
+    saveState();
+    renderSpellAndCombatMeta();
+  });
+
+  document.getElementById("concentrationSpell")?.addEventListener("input", (e) => {
+    const c = getChar();
+    c.concentration = c.concentration || { active: false, spell: "" };
+    c.concentration.spell = e.target.value;
+    saveState();
+  });
 
   document.querySelectorAll("[data-hp-delta]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const c = getChar();
       const delta = parseInt(btn.dataset.hpDelta, 10) || 0;
       const max = Math.max(1, parseInt(c.charHPMax, 10) || 1);
-      c.charHP = Math.max(0, Math.min(max, (parseInt(c.charHP, 10) || 0) + delta));
+      if (delta < 0) {
+        let dmg = Math.abs(delta);
+        noteDamage(c, dmg);
+        const temp = Math.max(0, parseInt(c.charHPTemp, 10) || 0);
+        if (temp > 0) {
+          const absorbed = Math.min(temp, dmg);
+          c.charHPTemp = temp - absorbed;
+          dmg -= absorbed;
+        }
+        c.charHP = Math.max(0, (parseInt(c.charHP, 10) || 0) - dmg);
+      } else {
+        c.charHP = Math.max(0, Math.min(max, (parseInt(c.charHP, 10) || 0) + delta));
+      }
       saveState(); renderHeaderAndStats();
     });
   });
+
+  document.getElementById("hpHelp")?.addEventListener("click", (e) => {
+    const action = e.target.dataset.help;
+    if (!action) return;
+    if (action === "saves") return document.getElementById("dsS1")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    const c = getChar();
+    c.pendingDmg = 0;
+    if (action === "lose") c.concentration = { active: false, spell: "" };
+    saveState();
+    renderHeaderAndStats();
+    renderSpellAndCombatMeta();
+  });
+
+  ["dsS1","dsS2","dsS3","dsF1","dsF2","dsF3"].forEach((id) =>
+    document.getElementById(id)?.addEventListener("change", () => setTimeout(renderHeaderAndStats, 0)));
+  document.getElementById("concentrationActive")?.addEventListener("change", () => setTimeout(renderHeaderAndStats, 0));
 
   document.getElementById("heroHpDisplay")?.addEventListener("click", () => {
     const c = getChar();
@@ -796,39 +1198,71 @@ function bindInputs() {
     if (input === null) return;
     const parsed = parseInt(input, 10);
     if (Number.isNaN(parsed)) return;
-    c.charHP = Math.max(0, Math.min(max, parsed));
+    const next = Math.max(0, Math.min(max, parsed));
+    if (next < c.charHP) noteDamage(c, c.charHP - next);
+    c.charHP = next;
     saveState(true); renderHeaderAndStats();
   });
 
-  document.getElementById("heroShortRestBtn").addEventListener("click", performShortRest);
-  document.getElementById("shortRestBtn").addEventListener("click", performShortRest);
-  document.getElementById("heroLongRestBtn").addEventListener("click", performLongRest);
-  document.getElementById("longRestBtn").addEventListener("click", performLongRest);
+  document.getElementById("heroHpTemp")?.addEventListener("click", () => {
+    const c = getChar();
+    const input = prompt("Temporäre Trefferpunkte (0 oder höher):", String(c.charHPTemp ?? 0));
+    if (input === null) return;
+    const parsed = parseInt(input, 10);
+    if (Number.isNaN(parsed)) return;
+    c.charHPTemp = Math.max(0, parsed);
+    saveState(true); renderHeaderAndStats();
+  });
 
-  document.getElementById("toggleManualOverridesBtn").addEventListener("click", (e) => {
+  document.getElementById("toggleCombatCheatBtn")?.addEventListener("click", (e) => {
+    combatCheatCollapsed = !combatCheatCollapsed;
+    const box = document.getElementById("combatCheatCollapse");
+    if (box) box.hidden = combatCheatCollapsed;
+    e.currentTarget.setAttribute("aria-expanded", String(!combatCheatCollapsed));
+    e.currentTarget.textContent = combatCheatCollapsed ? "Aufklappen" : "Einklappen";
+  });
+
+  document.getElementById("toggleSpellHigherBtn")?.addEventListener("click", (e) => {
+    showSpellHigherTip = !showSpellHigherTip;
+    const box = document.getElementById("modalSpellHigherBox");
+    if (box) box.hidden = !showSpellHigherTip;
+    e.currentTarget.setAttribute("aria-expanded", String(showSpellHigherTip));
+    e.currentTarget.textContent = showSpellHigherTip
+      ? "⬆️ Höherer Zauberplatz / Tipp ausblenden"
+      : "⬆️ Höherer Zauberplatz / Tipp anzeigen";
+  });
+
+  document.getElementById("heroShortRestBtn")?.addEventListener("click", performShortRest);
+  document.getElementById("shortRestBtn")?.addEventListener("click", performShortRest);
+  document.getElementById("heroLongRestBtn")?.addEventListener("click", performLongRest);
+  document.getElementById("longRestBtn")?.addEventListener("click", performLongRest);
+
+  document.getElementById("toggleManualOverridesBtn")?.addEventListener("click", (e) => {
     showManualOverrides = !showManualOverrides;
     e.currentTarget.textContent = `✎ Manuell: ${showManualOverrides ? "An" : "Aus"}`;
     e.currentTarget.classList.toggle("active", showManualOverrides);
     renderSavingThrows(); renderSkills();
   });
 
-  document.getElementById("toggleSavesCollapseBtn").addEventListener("click", (e) => {
+  document.getElementById("toggleSavesCollapseBtn")?.addEventListener("click", (e) => {
     savesCollapsed = !savesCollapsed;
-    document.getElementById("savingThrowsCollapse").hidden = savesCollapsed;
+    const box = document.getElementById("savingThrowsCollapse");
+    if (box) box.hidden = savesCollapsed;
     e.currentTarget.textContent = savesCollapsed ? "Aufklappen" : "Einklappen";
   });
 
-  document.getElementById("toggleSkillsCollapseBtn").addEventListener("click", (e) => {
+  document.getElementById("toggleSkillsCollapseBtn")?.addEventListener("click", (e) => {
     skillsCollapsed = !skillsCollapsed;
-    document.getElementById("skillsCollapse").hidden = skillsCollapsed;
+    const box = document.getElementById("skillsCollapse");
+    if (box) box.hidden = skillsCollapsed;
     e.currentTarget.textContent = skillsCollapsed ? "Aufklappen" : "Einklappen";
   });
 
-  document.getElementById("checkJumpSelect").addEventListener("change", (e) => {
+  document.getElementById("checkJumpSelect")?.addEventListener("change", (e) => {
     const val = e.target.value;
     if (!val) return;
-    if (val.startsWith("save:")) { savesCollapsed = false; document.getElementById("savingThrowsCollapse").hidden = false; }
-    if (val.startsWith("skill:")) { skillsCollapsed = false; document.getElementById("skillsCollapse").hidden = false; }
+    if (val.startsWith("save:")) { savesCollapsed = false; const b = document.getElementById("savingThrowsCollapse"); if (b) b.hidden = false; }
+    if (val.startsWith("skill:")) { skillsCollapsed = false; const b = document.getElementById("skillsCollapse"); if (b) b.hidden = false; }
     const target = document.querySelector(`[data-check-key="${val}"]`);
     if (target) {
       target.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -837,11 +1271,11 @@ function bindInputs() {
     }
   });
 
-  document.getElementById("editCharBtn").addEventListener("click", openEditCharModal);
-  document.getElementById("closeEditCharModalBtn").addEventListener("click", () => { document.getElementById("editCharModal").hidden = true; });
-  document.getElementById("cancelEditCharBtn").addEventListener("click", () => { document.getElementById("editCharModal").hidden = true; });
-  document.getElementById("editCharModal").addEventListener("click", (e) => { if (e.target.id === "editCharModal") e.target.hidden = true; });
-  document.getElementById("editCharForm").addEventListener("submit", (e) => {
+  document.getElementById("editCharBtn")?.addEventListener("click", openEditCharModal);
+  document.getElementById("closeEditCharModalBtn")?.addEventListener("click", () => { document.getElementById("editCharModal").hidden = true; });
+  document.getElementById("cancelEditCharBtn")?.addEventListener("click", () => { document.getElementById("editCharModal").hidden = true; });
+  document.getElementById("editCharModal")?.addEventListener("click", (e) => { if (e.target.id === "editCharModal") e.target.hidden = true; });
+  document.getElementById("editCharForm")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const c = getChar();
     c.charName = document.getElementById("modalCharName").value.trim() || c.charName;
@@ -851,10 +1285,15 @@ function bindInputs() {
     c.charBackground = document.getElementById("modalCharBackground").value.trim();
     c.charHPMax = Math.max(1, Math.min(999, parseInt(document.getElementById("modalCharHPMax").value, 10) || 1));
     c.charHP = Math.max(0, Math.min(c.charHPMax, parseInt(c.charHP, 10) || 0));
+    const tempInp = document.getElementById("modalCharHPTemp");
+    if (tempInp) c.charHPTemp = Math.max(0, Math.min(999, parseInt(tempInp.value, 10) || 0));
     c.charSpeed = document.getElementById("modalCharSpeed").value.trim() || "9 m";
     c.charAC = Math.max(1, Math.min(35, parseInt(document.getElementById("modalCharAC").value, 10) || 12));
     c.casterType = document.getElementById("modalCasterType").value;
     c.charXP = document.getElementById("modalCharXP").value.trim();
+    c.hitDiceMax = c.charLevel;
+    c.hitDiceDie = inferHitDieSize(c);
+    c.hitDiceRemaining = Math.min(c.hitDiceRemaining, c.hitDiceMax);
     saveState(true);
     document.getElementById("editCharModal").hidden = true;
     initAll();
@@ -891,17 +1330,17 @@ function bindInputs() {
     showToast(`Zauber „${name}“ gespeichert`);
   });
 
-  document.getElementById("addCharBtn").addEventListener("click", () => {
+  document.getElementById("addCharBtn")?.addEventListener("click", () => {
     const newC = makeDefaultCharacter("Held " + (store.characters.length + 1), "", "full");
     store.characters.push(newC); store.activeId = newC.id; saveState(true); initAll();
   });
-  document.getElementById("dupCharBtn").addEventListener("click", () => {
+  document.getElementById("dupCharBtn")?.addEventListener("click", () => {
     const copy = JSON.parse(JSON.stringify(getChar()));
     copy.id = "char_" + Date.now();
     copy.charName = (copy.charName || "Held") + " (Kopie)";
     store.characters.push(copy); store.activeId = copy.id; saveState(true); initAll();
   });
-  document.getElementById("delCharBtn").addEventListener("click", () => {
+  document.getElementById("delCharBtn")?.addEventListener("click", () => {
     if (store.characters.length <= 1) return showToast("Mindestens 1 Charakter nötig");
     const c = getChar();
     if (!confirm(`Charakter '${c.charName}' wirklich löschen?`)) return;
@@ -911,37 +1350,38 @@ function bindInputs() {
 
   ["charSpeed","charHPTemp","coinGP","coinSP","coinCP","sessionNotes"].forEach((id) => {
     const el = document.getElementById(id);
-    el.addEventListener("input", () => { getChar()[id] = el.value; saveState(); });
+    if (el) el.addEventListener("input", () => { getChar()[id] = el.value; saveState(); });
   });
-  document.getElementById("charInspiration").addEventListener("change", (e) => { getChar().charInspiration = e.target.checked; saveState(); });
+  document.getElementById("charInspiration")?.addEventListener("change", (e) => { getChar().charInspiration = e.target.checked; saveState(); });
   ["s1","s2","s3","f1","f2","f3"].forEach((k) => {
-    document.getElementById("ds" + k.toUpperCase()).addEventListener("change", (e) => { getChar().deathSaves[k] = e.target.checked; saveState(); });
+    const el = document.getElementById("ds" + k.toUpperCase());
+    if (el) el.addEventListener("change", (e) => { getChar().deathSaves[k] = e.target.checked; saveState(); });
   });
 
-  document.getElementById("addSessionBtn").addEventListener("click", () => {
+  document.getElementById("addSessionBtn")?.addEventListener("click", () => {
     const c = getChar();
     const sid = "sess_" + Date.now();
     c.sessions.unshift({ id: sid, title: `Sitzung ${c.sessions.length + 1}`, date: new Date().toISOString().slice(0, 10), location: "", npcs: "", quests: "", summary: "" });
     c.activeSessionId = sid; saveState(true); renderSessions();
   });
-  document.getElementById("sheetAddSpellBtn").addEventListener("click", () => {
+  document.getElementById("sheetAddSpellBtn")?.addEventListener("click", () => {
     const c = getChar();
-    const name = document.getElementById("sheetSpellPicker").value;
+    const name = document.getElementById("sheetSpellPicker")?.value;
     if (name && !c.mySpells.includes(name)) { c.mySpells.push(name); saveState(true); renderSheetSpells(); }
   });
-  document.getElementById("addFeatBtn").addEventListener("click", () => {
+  document.getElementById("addFeatBtn")?.addEventListener("click", () => {
     const c = getChar();
     const n = document.getElementById("featNameInput");
     const s = document.getElementById("featSummaryInput");
-    if (!n.value.trim()) return;
-    c.feats.push({ name: n.value.trim(), summary: s.value.trim() });
-    n.value = ""; s.value = ""; saveState(true); renderFeats();
+    if (!n || !n.value.trim()) return;
+    c.feats.push({ name: n.value.trim(), summary: s?.value.trim() || "" });
+    n.value = ""; if (s) s.value = ""; saveState(true); renderFeats();
   });
 
-  document.getElementById("closeSpellModalBtn").addEventListener("click", () => { document.getElementById("spellModal").hidden = true; });
-  document.getElementById("spellModal").addEventListener("click", (e) => { if (e.target.id === "spellModal") e.target.hidden = true; });
+  document.getElementById("closeSpellModalBtn")?.addEventListener("click", () => { document.getElementById("spellModal").hidden = true; });
+  document.getElementById("spellModal")?.addEventListener("click", (e) => { if (e.target.id === "spellModal") e.target.hidden = true; });
 
-  document.getElementById("copyLinkBtn").addEventListener("click", () => {
+  document.getElementById("copyLinkBtn")?.addEventListener("click", () => {
     const url = location.origin + location.pathname + "#data=" + btoa(unescape(encodeURIComponent(JSON.stringify(getChar()))));
     navigator.clipboard?.writeText(url).then(() => { document.getElementById("linkFeedback").textContent = "Link kopiert ✓"; showToast("Link kopiert"); }).catch(() => prompt("Kopiere diesen Link:", url));
   });
@@ -966,10 +1406,10 @@ function bindInputs() {
     showToast("Backup erstellt");
   };
 
-  document.getElementById("shareBackupBtn").addEventListener("click", () => exportFile(true));
-  document.getElementById("exportBtn").addEventListener("click", () => exportFile(false));
+  document.getElementById("shareBackupBtn")?.addEventListener("click", () => exportFile(true));
+  document.getElementById("exportBtn")?.addEventListener("click", () => exportFile(false));
 
-  document.getElementById("importInput").addEventListener("change", (ev) => {
+  document.getElementById("importInput")?.addEventListener("change", (ev) => {
     const file = ev.target.files[0]; if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -1063,25 +1503,27 @@ function bindInputs() {
   document.getElementById("syncApplyUpdateBtn")?.addEventListener("click", clearCachesAndReload);
   document.getElementById("fixitCacheBtn")?.addEventListener("click", clearCachesAndReload);
 
-  document.getElementById("fixitRepairBtn").addEventListener("click", () => {
+  document.getElementById("fixitRepairBtn")?.addEventListener("click", () => {
     const report = repairStoreData(); saveState(true); initAll();
-    document.getElementById("fixitLog").textContent = report;
+    const logEl = document.getElementById("fixitLog");
+    if (logEl) logEl.textContent = report;
   });
-  document.getElementById("fixitResetAllBtn").addEventListener("click", () => {
+  document.getElementById("fixitResetAllBtn")?.addEventListener("click", () => {
     if (!confirm("Wirklich ALLE Spielstände und Charaktere löschen?")) return;
     localStorage.removeItem(STORAGE_KEY);
     store = { activeId: "fixit", characters: [makeFixitCharacter()] };
     saveState(true); initAll();
-    document.getElementById("fixitLog").textContent = "Spielstände zurückgesetzt (Fixit aktiv).";
+    const logEl = document.getElementById("fixitLog");
+    if (logEl) logEl.textContent = "Spielstände zurückgesetzt (Fixit aktiv).";
   });
 
   window.addEventListener("online", updateNetworkPill);
   window.addEventListener("offline", updateNetworkPill);
-  document.getElementById("weaponSearch").addEventListener("input", renderWeapons);
-  document.getElementById("spellSearch").addEventListener("input", renderSpells);
-  document.getElementById("onlyCastableToggle").addEventListener("change", renderSpells);
-  document.getElementById("sessionSearch").addEventListener("input", renderSessions);
-  document.getElementById("skillSearch").addEventListener("input", renderSkills);
+  document.getElementById("weaponSearch")?.addEventListener("input", renderWeapons);
+  document.getElementById("spellSearch")?.addEventListener("input", renderSpells);
+  document.getElementById("onlyCastableToggle")?.addEventListener("change", renderSpells);
+  document.getElementById("sessionSearch")?.addEventListener("input", renderSessions);
+  document.getElementById("skillSearch")?.addEventListener("input", renderSkills);
 }
 
 function initAll() {
@@ -1089,11 +1531,17 @@ function initAll() {
   ["charSpeed","charHPTemp","coinGP","coinSP","coinCP","sessionNotes"].forEach((id) => {
     const el = document.getElementById(id); if (el) el.value = c[id] ?? "";
   });
-  document.getElementById("charInspiration").checked = !!c.charInspiration;
-  ["s1","s2","s3","f1","f2","f3"].forEach((k) => { document.getElementById("ds" + k.toUpperCase()).checked = !!c.deathSaves[k]; });
+  const inspEl = document.getElementById("charInspiration");
+  if (inspEl) inspEl.checked = !!c.charInspiration;
+  ["s1","s2","s3","f1","f2","f3"].forEach((k) => {
+    const el = document.getElementById("ds" + k.toUpperCase());
+    if (el) el.checked = !!c.deathSaves[k];
+  });
   renderVersionUI(); updateNetworkPill(); renderCharSelect(); renderHeaderAndStats();
+  renderSpellAndCombatMeta();
   renderAbilities(); renderCheckJumpDropdown(); renderSavingThrows(); renderSkills();
-  renderSheetSpells(); renderFeats(); renderMyWeapons(); renderSlots(); renderSpells(); renderWeapons(); renderSessions(); renderRules();
+  renderSheetSpells(); renderFeats(); renderMyWeapons(); renderSlots(); renderSpells();
+  renderArmorOverview(); renderWeapons(); renderSessions(); renderRules();
 }
 
 initServiceWorker();

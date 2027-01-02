@@ -48,3 +48,10 @@ Deutschsprachiger D\&D-5e-(2024)-Charakterbogen als Web-App (PWA) für PC und Ha
 
 \* \*\*Kein Geheimnis-Speicher:\*\* Da ein öffentliches GitHub-Repository für alle sichtbar ist, gehören keine sensiblen Daten in Notizen oder Logbücher.
 
+
+
+## Version 1.0.0
+
+* Lange Rast, Trefferwürfel und Zustände nach Regeln 2024; Hilfen bei 0 TP und Konzentration.
+* Bedienbar mit Touch, Maus und Tastatur; Rückgängig-Knopf und „?“-Erklärungen.
+* Alle Dateien hochladen, auch `hilfen.js` und die Icons.

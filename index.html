@@ -2,19 +2,19 @@
 <html lang="de">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>D&amp;D 5e (2024) Charakterbogen – Deutsch</title>
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#e5aa5c" />
   <link rel="stylesheet" href="style.css" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" sizes="192x192" />
 </head>
 <body>
   <header class="topbar">
     <div class="container topbar-inner">
       <div>
-        <h1>🎲 D&amp;D 5e Charakterbogen <span class="ver-tag" id="headerVersionTag">v4.1.2</span></h1>
+        <h1>🎲 D&amp;D 5e Charakterbogen <span class="ver-tag" id="headerVersionTag">v1.0.0</span></h1>
         <p class="subtitle">2024 SRD • Multi-Charakter • Lokaler Speicher + JSON/Share-Backup</p>
       </div>
       <div class="status-row">
@@ -26,8 +26,9 @@
     <nav class="container tabs" aria-label="Bereiche">
       <button class="tab-btn active" data-tab="sheet">🛡️ Charakterbogen</button>
       <button class="tab-btn" data-tab="sessions">📓 Logbuch</button>
+      <button class="tab-btn" data-tab="inventory">🎒 Inventar &amp; Merkmale</button>
       <button class="tab-btn" data-tab="spells">✨ Zauber</button>
-      <button class="tab-btn" data-tab="weapons">⚔️ Waffen (38)</button>
+      <button class="tab-btn" data-tab="weapons">⚔️ Waffen &amp; Rüstungen</button>
       <button class="tab-btn" data-tab="rules">📖 Regeln</button>
       <button class="tab-btn" data-tab="sync">🔄 Sync &amp; Version</button>
     </nav>
@@ -50,9 +51,15 @@
               <div class="hero-name-row">
                 <select id="heroCharSelect" class="hero-select" aria-label="Charakter wechseln"></select>
                 <button type="button" class="btn-primary" id="addCharBtn">+ Neu</button>
+              </div>
+              <div class="hero-actions-row mt-05">
                 <button type="button" class="btn-secondary" id="editCharBtn">✏️ Editieren</button>
                 <button type="button" class="btn-secondary" id="dupCharBtn">📑 Kopie</button>
                 <button type="button" class="btn-danger" id="delCharBtn" title="Aktuellen Charakter löschen">🗑️ Löschen</button>
+                <label class="insp-toggle" title="Inspiration / Heldenmut (2024)">
+                  <input type="checkbox" id="charInspiration" />
+                  <span>✨ Heldenmut</span>
+                </label>
               </div>
               <div class="hero-sub" id="heroMetaLine">Felsengnom • Magier Stufe 3 • Akoluth</div>
             </div>
@@ -65,6 +72,7 @@
 
         <hr class="hero-divider" />
 
+        <!-- Kampf-KPIs direkt oben -->
         <div class="hero-kpis">
           <div class="kpi-box kpi-hp">
             <div class="kpi-hp-top">
@@ -81,8 +89,16 @@
             <div class="hp-bar-track"><div class="hp-bar-fill" id="heroHpBar" style="width:100%;"></div></div>
           </div>
           <div class="kpi-box">
+            <span class="kpi-label">Temp-TP</span>
+            <button type="button" class="kpi-val" id="heroHpTemp" title="Klicken für Temp-TP" style="background:transparent;border:none;cursor:pointer;">+0</button>
+          </div>
+          <div class="kpi-box">
             <span class="kpi-label">Rüstungsklasse</span>
             <div class="kpi-val" id="heroAC">🛡️ 12</div>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Bewegung</span>
+            <div class="kpi-val" id="heroSpeed">7,5 m</div>
           </div>
           <div class="kpi-box">
             <span class="kpi-label">Initiative</span>
@@ -99,34 +115,91 @@
         </div>
       </div>
 
-      <!-- Feine Kampfwerte & Stammdaten -->
-      <div class="combat-strip mt-1">
+      <div class="lookup-banner hp-help mt-1" id="hpHelp" role="status" hidden></div>
+
+      <!-- Zauberwerte, Konzentration & Trefferwürfel (2024) -->
+      <div class="combat-strip mt-1" id="combatMechanicsStrip">
         <div class="stat-box">
-          <span>Bewegungsrate</span>
-          <input type="text" id="charSpeed" value="7,5 m" />
+          <span>Zauberattribut</span>
+          <select id="spellAbilitySelect" aria-label="Zauberattribut">
+            <option value="int">INT – Intelligenz (Magier)</option>
+            <option value="wis">WEI – Weisheit (Kleriker, Druide, Waldläufer)</option>
+            <option value="cha">CHA – Charisma (Barde, Hexenmeister, Paladin, Zauberer)</option>
+            <option value="str">STÄ – Stärke</option>
+            <option value="dex">GES – Geschicklichkeit</option>
+            <option value="con">KON – Konstitution</option>
+          </select>
         </div>
         <div class="stat-box">
-          <span>Temp. TP</span>
-          <input type="number" id="charHPTemp" placeholder="0" />
+          <span>Zauber-SG</span>
+          <strong id="spellSaveDCVal">10</strong>
         </div>
         <div class="stat-box">
-          <span>Inspiration</span>
-          <label class="insp-toggle">
-            <input type="checkbox" id="charInspiration" />
-            <span>Aktiv</span>
+          <span>Zauberangriff</span>
+          <strong id="spellAttackVal">+0</strong>
+        </div>
+        <div class="stat-box">
+          <span>Trefferwürfel</span>
+          <div class="inline-picker" style="justify-content:center;gap:0.35rem;">
+            <button type="button" class="btn-mini" id="hitDiceSpendBtn" title="1 Trefferwürfel bei Kurzer Rast nutzen">-</button>
+            <strong id="hitDiceVal">3/3 W8</strong>
+            <button type="button" class="btn-mini" id="hitDiceRefundBtn" title="Trefferwürfel zurücksetzen">+</button>
+          </div>
+        </div>
+        <div class="stat-box">
+          <span>Konzentration</span>
+          <label class="insp-toggle" style="flex-wrap:wrap;">
+            <input type="checkbox" id="concentrationActive" />
+            <input type="text" id="concentrationSpell" placeholder="Zaubername..." aria-label="Konzentrationszauber" style="flex:1 1 8.5rem;min-width:7.5rem;max-width:100%;" />
           </label>
         </div>
       </div>
+      <p class="hint mt-05" id="concentrationHint" hidden>
+        Konzentration aktiv: Bei Schaden KON-Rettungswurf gegen <strong>SG 10 oder halber Schaden (höherer Wert, max. 30)</strong>.
+      </p>
 
-      <!-- 6 Attribute -->
+      <!-- Aktionen & Zustände Spickzettel -->
+      <div class="card mt-1">
+        <div class="card-head-row">
+          <div>
+            <h2>⚡ Aktionen &amp; Zustände (Spickzettel)</h2>
+            <p class="hint">Schnellhilfe am Tisch für Zugablauf und häufige Zustände.</p>
+          </div>
+          <button type="button" class="btn-mini" id="toggleCombatCheatBtn" aria-expanded="false">Aufklappen</button>
+        </div>
+        <div id="combatCheatCollapse" class="collapse-body mt-05" hidden>
+          <div class="grid-two">
+            <div>
+              <h3 style="margin:0 0 0.35rem;font-size:0.95rem;color:var(--accent);">Zug-Ökonomie</h3>
+              <ul class="hint" style="margin:0;padding-left:1.1rem;">
+                <li><strong>Aktion:</strong> Angreifen, Zaubern, Suchen, Dash/Sprinten, Gegenstand nutzen.</li>
+                <li><strong>Bewegung:</strong> Bis zu deiner Bewegungsrate, auch vor und nach der Aktion aufteilbar.</li>
+                <li><strong>Bonusaktion:</strong> Höchstens 1 pro Zug, nur wenn ein Zauber oder Merkmal sie erlaubt.</li>
+                <li><strong>Reaktion:</strong> 1× pro Runde (z. B. Gelegenheitsangriff, <em>Schild</em>).</li>
+              </ul>
+            </div>
+            <div>
+              <h3 style="margin:0 0 0.35rem;font-size:0.95rem;color:var(--accent);">Häufige Zustände</h3>
+              <ul class="hint" style="margin:0;padding-left:1.1rem;">
+                <li><strong>Vergiftet:</strong> Nachteil auf Angriffswürfe und Attributsproben (nicht auf Rettungswürfe).</li>
+                <li><strong>Unsichtbar:</strong> Deine Angriffe haben Vorteil, Angriffe gegen dich Nachteil.</li>
+                <li><strong>Liegend:</strong> Deine Angriffe haben Nachteil. Angriffe gegen dich: innerhalb 1,5 m Vorteil, sonst Nachteil. Aufstehen kostet die halbe Bewegungsrate.</li>
+                <li><strong>Kampfunfähig:</strong> Keine Aktion, Bonusaktion oder Reaktion; Konzentration endet.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 6 Basis-Attribute -->
       <div class="ability-grid mt-1" id="abilityCards"></div>
 
-      <!-- Rettungswürfe & Fertigkeiten zusammengefasst -->
+      <!-- Rettungswürfe & Fertigkeiten -->
       <div class="card mt-1">
         <div class="card-head-row">
           <div>
             <h2>🛡️ Rettungswürfe &amp; Fertigkeiten</h2>
-            <p class="hint">Suche oder wähle per Dropdown. Overrides über <strong>Manuell</strong> ein-/ausblenden.</p>
+            <p class="hint">Suche (DE/EN) oder Dropdown. Overrides über <strong>Manuell</strong> ein-/ausblenden.</p>
           </div>
           <div class="inline-picker">
             <select id="checkJumpSelect" aria-label="Schnellauswahl Wurf oder Fertigkeit"></select>
@@ -174,7 +247,7 @@
             <p class="hint">1× Klick = Geübt (●) • 2× Klick = Expertise (◆)</p>
           </div>
           <div class="inline-picker">
-            <input type="search" id="skillSearch" placeholder="Suche z. B. Wahrnehmung..." aria-label="Fertigkeiten suchen" />
+            <input type="search" id="skillSearch" placeholder="Suche z. B. Wahrnehmung / Perception..." aria-label="Fertigkeiten suchen" />
             <button type="button" class="btn-mini" id="toggleSkillsCollapseBtn" aria-expanded="true">Einklappen</button>
           </div>
         </div>
@@ -199,46 +272,13 @@
         <div id="sheetSpellsList" class="sheet-spells-grid"></div>
       </div>
 
-      <!-- Fähigkeiten -->
+      <!-- Waffen -->
       <div class="card mt-1">
         <div class="card-head-row">
-          <div>
-            <h2>🌟 Fähigkeiten-Kurzübersicht</h2>
-            <p class="hint">Klassen-, Spezies- &amp; Talent-Merkmale auf einen Blick.</p>
-          </div>
-          <div class="inline-picker">
-            <input type="text" id="featNameInput" placeholder="Fähigkeit (z. B. Dunkelsicht)" />
-            <input type="text" id="featSummaryInput" placeholder="Kurzinfo (z. B. 18 m Graustufen)" />
-            <button type="button" class="btn-secondary" id="addFeatBtn">+ Merkmal</button>
-          </div>
+          <h2>⚔️ Meine Waffen &amp; Angriffe</h2>
+          <button type="button" class="btn-secondary" id="gotoWeaponsBtn">+ Aus Liste wählen</button>
         </div>
-        <div id="featsList" class="feats-list"></div>
-      </div>
-
-      <!-- Waffen & Inventar -->
-      <div class="sheet-columns-2 mt-1">
-        <div class="card">
-          <div class="card-head-row">
-            <h2>⚔️ Meine Waffen &amp; Angriffe</h2>
-            <button type="button" class="btn-secondary" id="gotoWeaponsBtn">+ Aus Liste wählen</button>
-          </div>
-          <div id="myWeaponsList" class="my-weapons mt-05"></div>
-        </div>
-
-        <div class="card">
-          <h2>🎒 Ausrüstung, Gold &amp; Notizen</h2>
-          <div class="coins-row">
-            <label>GM (Gold)<input type="number" id="coinGP" value="20" /></label>
-            <label>SM (Silber)<input type="number" id="coinSP" value="0" /></label>
-            <label>KM (Kupfer)<input type="number" id="coinCP" value="0" /></label>
-          </div>
-          <label class="mt-05">Inventar &amp; Spielabend-Notizen
-            <textarea id="sessionNotes" rows="5" placeholder="Rüstung, Tränke, Quest-Hinweise..."></textarea>
-          </label>
-          <div class="actions">
-            <span class="save-status" id="saveStatus">Lokal gespeichert</span>
-          </div>
-        </div>
+        <div id="myWeaponsList" class="my-weapons mt-05"></div>
       </div>
     </section>
 
@@ -258,6 +298,39 @@
             <div id="sessionList" class="session-list"></div>
           </div>
           <div id="sessionEditor" class="session-editor"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: INVENTAR & MERKMALE -->
+    <section id="tab-inventory" class="tab-panel">
+      <div class="card">
+        <div class="card-head-row">
+          <div>
+            <h2>🌟 Fähigkeiten-Kurzübersicht</h2>
+            <p class="hint">Klassen-, Spezies- &amp; Talent-Merkmale auf einen Blick.</p>
+          </div>
+          <div class="inline-picker">
+            <input type="text" id="featNameInput" placeholder="Fähigkeit (z. B. Dunkelsicht)" />
+            <input type="text" id="featSummaryInput" placeholder="Kurzinfo (z. B. 18 m Graustufen)" />
+            <button type="button" class="btn-secondary" id="addFeatBtn">+ Merkmal</button>
+          </div>
+        </div>
+        <div id="featsList" class="feats-list"></div>
+      </div>
+
+      <div class="card mt-1">
+        <h2>🎒 Ausrüstung, Gold &amp; Notizen</h2>
+        <div class="coins-row">
+          <label>GM (Gold)<input type="number" id="coinGP" value="20" /></label>
+          <label>SM (Silber)<input type="number" id="coinSP" value="0" /></label>
+          <label>KM (Kupfer)<input type="number" id="coinCP" value="0" /></label>
+        </div>
+        <label class="mt-05">Inventar &amp; Spielabend-Notizen
+          <textarea id="sessionNotes" rows="6" placeholder="Rüstung, Tränke, Quest-Hinweise..."></textarea>
+        </label>
+        <div class="actions">
+          <span class="save-status" id="saveStatus">Lokal gespeichert</span>
         </div>
       </div>
     </section>
@@ -305,9 +378,27 @@
       </div>
     </section>
 
-    <!-- TAB 4: WAFFEN -->
+    <!-- TAB 4: WAFFEN & RÜSTUNGEN -->
     <section id="tab-weapons" class="tab-panel">
       <div class="card">
+        <h2>🛡️ Rüstungen &amp; Schilde (Übersicht)</h2>
+        <div style="overflow-x:auto;">
+          <table class="armor-table" style="width:100%;border-collapse:collapse;font-size:0.9rem;">
+            <thead>
+              <tr>
+                <th style="text-align:left;padding:0.4rem;">Typ</th>
+                <th style="text-align:left;padding:0.4rem;">RK-Formel</th>
+                <th style="text-align:left;padding:0.4rem;">STÄ-Voraussetzung</th>
+                <th style="text-align:left;padding:0.4rem;">Heimlichkeit</th>
+                <th style="text-align:left;padding:0.4rem;">An- / Ablegen</th>
+              </tr>
+            </thead>
+            <tbody id="armorTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card mt-1">
         <h2>⚔️ Alle 38 Standardwaffen (Regeln 2024)</h2>
         <input type="search" id="weaponSearch" class="search-input mt-05" placeholder="z. B. Langschwert, Muskete, Umwerfen..." />
         <div class="item-grid" id="weaponList"></div>
@@ -368,9 +459,9 @@
         <div class="card-head-row">
           <div>
             <h2>📦 Version &amp; Update-Prüfung</h2>
-            <p class="hint" id="updateStatusText">Aktive Version: v4.1.2</p>
+            <p class="hint" id="updateStatusText">Aktive Version: v1.0.0</p>
           </div>
-          <span class="badge-real-dice" id="syncVersionBadge">v4.1.2</span>
+          <span class="badge-real-dice" id="syncVersionBadge">v1.0.0</span>
         </div>
         <div class="btn-row">
           <button type="button" class="btn-primary" id="checkUpdateBtn">🔍 Auf Updates prüfen</button>
@@ -379,14 +470,14 @@
           <button type="button" class="btn-danger" id="fixitResetAllBtn">⚠️ Alles löschen (Spielstände)</button>
         </div>
         <div class="changelog-box">
-          <strong>Was ist neu (v4.1.2):</strong> Max. Trefferpunkte &amp; Bewegungsrate im Bearbeiten-Dialog, direkte TP-Eingabe per Klick, PNG-PWA-Icons für Windows.
+          <strong>Was ist neu (v1.0.0):</strong> Bedienung per Tastatur, Rückgängig-Knopf und „?“-Erklärungen.
         </div>
         <pre class="fixit-log" id="fixitLog">Bereit.</pre>
       </div>
     </section>
   </main>
 
-  <!-- Modal: Kompletter Zauber -->
+  <!-- Modal: Kompletter Zauber (Anfängerfreundlich) -->
   <div class="modal-backdrop" id="spellModal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalSpellTitle">
       <div class="modal-head">
@@ -394,9 +485,27 @@
         <button type="button" class="btn-secondary" id="closeSpellModalBtn">✕ Schließen</button>
       </div>
       <div class="item-meta" id="modalSpellMeta"></div>
+      <div class="item-meta mt-05" id="modalSpellComponentsHint"></div>
       <span class="item-pill" id="modalSpellDice"></span>
       <p id="modalSpellTiming"></p>
-      <p class="mt-05" id="modalSpellDesc"></p>
+
+      <div class="detail-block mt-05" id="modalSpellQuickBox">
+        <h4>🎲 Kurz-Check für Anfänger</h4>
+        <p id="modalSpellQuickCheck"></p>
+      </div>
+
+      <div class="detail-block mt-05">
+        <h4>📜 Was passiert genau?</h4>
+        <p id="modalSpellDesc"></p>
+      </div>
+
+      <div class="mt-05">
+        <button type="button" class="btn-mini" id="toggleSpellHigherBtn" aria-expanded="false">⬆️ Höherer Zauberplatz / Tipp anzeigen</button>
+      </div>
+      <div class="detail-block example-block mt-05" id="modalSpellHigherBox" hidden>
+        <h4>⬆️ Höherer Zauberplatz / Tipp</h4>
+        <p id="modalSpellHigher"></p>
+      </div>
     </div>
   </div>
 
@@ -414,13 +523,14 @@
         <label>Spezies / Volk<input type="text" id="modalCharSpecies" /></label>
         <label>Hintergrund<input type="text" id="modalCharBackground" /></label>
         <label>Max. Trefferpunkte<input type="number" id="modalCharHPMax" min="1" max="999" /></label>
+        <label>Temp. Trefferpunkte<input type="number" id="modalCharHPTemp" min="0" max="999" /></label>
         <label>Bewegungsrate<input type="text" id="modalCharSpeed" placeholder="z. B. 9 m" /></label>
         <label>Rüstungsklasse (RK)<input type="number" id="modalCharAC" min="1" max="35" /></label>
         <label>Zauberklasse
           <select id="modalCasterType">
             <option value="full">Vollzauberwirker</option>
             <option value="half">Halbzauberwirker</option>
-            <option value="warlock">Hexenmeister</option>
+            <option value="warlock">Hexenmeister (Paktmagie)</option>
             <option value="none">Kein Zauberwirker</option>
           </select>
         </label>
@@ -436,10 +546,11 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <footer class="container footer">
-    <p id="footerVersionText">D&amp;D 5e (2024) Charakterbogen v4.1.2 • Fan-Projekt • Lokaler Speicher</p>
+    <p id="footerVersionText">D&amp;D 5e (2024) Charakterbogen v1.0.0 • Fan-Projekt • Lokaler Speicher</p>
   </footer>
 
   <script src="data-de.js"></script>
   <script src="app.js"></script>
+  <script src="hilfen.js"></script>
 </body>
 </html>
